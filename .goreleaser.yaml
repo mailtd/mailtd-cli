@@ -1,0 +1,59 @@
+version: 2
+
+project_name: mailtd
+
+builds:
+  - main: .
+    binary: mailtd
+    ldflags:
+      - -s -w -X github.com/mailtd/mailtd-cli/cmd.Version={{.Version}}
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+      - darwin
+      - windows
+    goarch:
+      - amd64
+      - arm64
+    ignore:
+      - goos: windows
+        goarch: arm64
+
+archives:
+  - format: tar.gz
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    format_overrides:
+      - goos: windows
+        format: zip
+
+checksum:
+  name_template: "checksums.txt"
+
+changelog:
+  sort: asc
+  filters:
+    exclude:
+      - "^docs:"
+      - "^test:"
+      - "^ci:"
+      - "^chore:"
+
+brews:
+  - directory: Formula
+    repository:
+      owner: mailtd
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_TOKEN }}"
+    homepage: "https://mail.td"
+    description: "CLI for Mail.td — Developer Email Testing Platform & API"
+    license: "MIT"
+    install: |
+      bin.install "mailtd"
+    test: |
+      system "#{bin}/mailtd", "--version"
+
+release:
+  github:
+    owner: mailtd
+    name: mailtd-cli
