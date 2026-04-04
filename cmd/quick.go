@@ -65,10 +65,7 @@ func init() {
 			body := map[string]any{"address": address, "auth_key": authKey}
 
 			if !skipPoW {
-				sol, err := solveChallenge(c)
-				if err != nil {
-					return err
-				}
+				sol := solveInlinePoW(address, cachedDifficulty())
 				body["pow"] = sol
 			}
 
@@ -76,16 +73,28 @@ func init() {
 			if err != nil {
 				return err
 			}
+
+			// Handle step-up retry.
+			if !skipPoW {
+				data, err = handleStepUp(c, body, data, address)
+				if err != nil {
+					return err
+				}
+			}
 			var resp struct {
-				ID      string `json:"id"`
-				Address string `json:"address"`
-				Token   string `json:"token"`
+				ID                      string `json:"id"`
+				Address                 string `json:"address"`
+				Token                   string `json:"token"`
+				SuggestedNextDifficulty int    `json:"suggested_next_difficulty"`
 			}
 			if err := json.Unmarshal(data, &resp); err != nil {
 				return fmt.Errorf("parsing response: %w", err)
 			}
 
 			cfg.SetMailbox(resp.Address, resp.Token, resp.ID)
+			if resp.SuggestedNextDifficulty > 0 {
+				cfg.PoWDifficulty = resp.SuggestedNextDifficulty
+			}
 			if err := cfg.Save(); err != nil {
 				return fmt.Errorf("saving config: %w", err)
 			}

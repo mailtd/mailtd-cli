@@ -3,30 +3,47 @@ package pow
 import (
 	"crypto/sha256"
 	"strconv"
+	"time"
 )
 
-// Challenge is the server's PoW challenge.
-type Challenge struct {
-	ID         string `json:"id"`
-	Salt       string `json:"salt"`
-	Difficulty int    `json:"difficulty"`
-	ExpiresAt  int64  `json:"expires_at"`
+const BaseDifficulty = 15
+
+// InlineSolution is submitted inline with the account creation request.
+type InlineSolution struct {
+	Timestamp  int64  `json:"t"`
+	Nonce      string `json:"n"`
+	Difficulty int    `json:"d"`
+	Token      string `json:"token,omitempty"`
 }
 
-// Solution is the solved PoW to submit with account creation.
-type Solution struct {
-	ID    string `json:"id"`
-	Nonce string `json:"nonce"`
+// StepUpChallenge is returned by the server when difficulty is too low.
+type StepUpChallenge struct {
+	Status             string `json:"status"`
+	RequiredDifficulty int    `json:"required_difficulty"`
+	Token              string `json:"token"`
+	ExpiresAt          int64  `json:"expires_at"`
 }
 
-// Solve finds a nonce where SHA-256(salt + nonce) has `difficulty` leading zero bits.
-func Solve(salt string, difficulty int) string {
-	for nonce := 0; ; nonce++ {
-		s := salt + strconv.Itoa(nonce)
-		hash := sha256.Sum256([]byte(s))
+// Solve finds a nonce where SHA-256(address + timestamp + nonce) has `difficulty` leading zero bits.
+func Solve(address string, timestamp int64, difficulty int) string {
+	ts := strconv.FormatInt(timestamp, 10)
+	for nonce := uint64(0); ; nonce++ {
+		n := strconv.FormatUint(nonce, 10)
+		hash := sha256.Sum256([]byte(address + ts + n))
 		if hasLeadingZeroBits(hash[:], difficulty) {
-			return strconv.Itoa(nonce)
+			return n
 		}
+	}
+}
+
+// SolveInline generates a complete inline PoW solution for the given address.
+func SolveInline(address string, difficulty int) *InlineSolution {
+	ts := time.Now().Unix()
+	nonce := Solve(address, ts, difficulty)
+	return &InlineSolution{
+		Timestamp:  ts,
+		Nonce:      nonce,
+		Difficulty: difficulty,
 	}
 }
 

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 	"sync"
 
 	"github.com/mailtd/mailtd-cli/internal/client"
@@ -56,16 +57,22 @@ func cfgAtomicSave(mutate func()) error {
 
 func saveToken(data []byte, address string) error {
 	var resp struct {
-		ID      string `json:"id"`
-		Address string `json:"address"`
-		Token   string `json:"token"`
+		ID                      string `json:"id"`
+		Address                 string `json:"address"`
+		Token                   string `json:"token"`
+		SuggestedNextDifficulty int    `json:"suggested_next_difficulty"`
 	}
 	if json.Unmarshal(data, &resp) == nil && resp.Token != "" {
 		addr := resp.Address
 		if addr == "" {
 			addr = address
 		}
-		return cfgAtomicSave(func() { cfg.SetMailbox(addr, resp.Token, resp.ID) })
+		return cfgAtomicSave(func() {
+			cfg.SetMailbox(addr, resp.Token, resp.ID)
+			if resp.SuggestedNextDifficulty > 0 {
+				cfg.PoWDifficulty = resp.SuggestedNextDifficulty
+			}
+		})
 	}
 	return nil
 }
@@ -141,15 +148,12 @@ func registerTools(s *mcp.Server) {
 		authKey := deriveAuthKey(in.Address, in.Password)
 		body := map[string]any{"address": in.Address, "auth_key": authKey}
 
-		if !skipPoW {
-			sol, err := mcpSolveChallenge(c)
-			if err != nil {
-				return errResult(err), nil, nil
-			}
-			body["pow"] = sol
+		var data []byte
+		if skipPoW {
+			data, err = c.Post("/api/accounts", body)
+		} else {
+			data, err = mcpSolveInlinePoW(c, body, in.Address)
 		}
-
-		data, err := c.Post("/api/accounts", body)
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -203,15 +207,11 @@ func registerTools(s *mcp.Server) {
 		authKey := deriveAuthKey(address, password)
 		body := map[string]any{"address": address, "auth_key": authKey}
 
-		if !skipPoW {
-			sol, err := mcpSolveChallenge(c)
-			if err != nil {
-				return errResult(err), nil, nil
-			}
-			body["pow"] = sol
+		if skipPoW {
+			data, err = c.Post("/api/accounts", body)
+		} else {
+			data, err = mcpSolveInlinePoW(c, body, address)
 		}
-
-		data, err = c.Post("/api/accounts", body)
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -403,16 +403,25 @@ func registerTools(s *mcp.Server) {
 
 func ptr[T any](v T) *T { return &v }
 
-// mcpSolveChallenge fetches and solves a PoW challenge for free users.
-func mcpSolveChallenge(c *client.Client) (*pow.Solution, error) {
-	data, err := c.Get("/api/challenge")
+// mcpSolveInlinePoW solves a stateless inline PoW and handles step-up retry.
+func mcpSolveInlinePoW(c *client.Client, body map[string]any, address string) ([]byte, error) {
+	// Normalize address — server verifies PoW against lowercased form.
+	address = strings.ToLower(strings.TrimSpace(address))
+	sol := pow.SolveInline(address, cachedDifficulty())
+	body["pow"] = sol
+
+	data, err := c.Post("/api/accounts", body)
 	if err != nil {
-		return nil, fmt.Errorf("getting PoW challenge: %w", err)
+		return nil, err
 	}
-	var ch pow.Challenge
-	if err := json.Unmarshal(data, &ch); err != nil {
-		return nil, fmt.Errorf("parsing challenge: %w", err)
+
+	// Handle step-up retry.
+	var stepUp pow.StepUpChallenge
+	if err := json.Unmarshal(data, &stepUp); err == nil && stepUp.Status == "retry" {
+		retrySol := pow.SolveInline(address, stepUp.RequiredDifficulty)
+		retrySol.Token = stepUp.Token
+		body["pow"] = retrySol
+		return c.Post("/api/accounts", body)
 	}
-	nonce := pow.Solve(ch.Salt, ch.Difficulty)
-	return &pow.Solution{ID: ch.ID, Nonce: nonce}, nil
+	return data, nil
 }
