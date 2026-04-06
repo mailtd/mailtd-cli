@@ -11,7 +11,6 @@ Developer-friendly CLI for [Mail.td](https://mail.td) — developer email platfo
 - **Real-time** — watch for new emails via WebSocket
 - **AI-native** — built-in MCP server for Claude Code, Cursor, and other AI tools
 - **Pro support** — custom domains, webhooks, API tokens
-- **Free & Pro** — free users get PoW-based access, Pro users skip with API token
 - **Scriptable** — auto JSON output in non-TTY, pipe-friendly
 
 ## Installation
@@ -61,7 +60,10 @@ curl -fsSL https://raw.githubusercontent.com/mailtd/mailtd-cli/main/install.sh |
 ## Quick Start
 
 ```bash
-# Create a random email instantly (free users solve PoW automatically)
+# Authenticate with an API token (created at https://mail.td/pro/dashboard)
+mailtd auth login td_xxxxxxxx...
+
+# Create a random email instantly
 mailtd quick
 
 # Wait for the first email to arrive
@@ -71,24 +73,12 @@ mailtd wait
 mailtd read <message-id>
 ```
 
-### Pro Users
-
-```bash
-# Authenticate with a Pro API token (created at https://mail.td/pro/dashboard)
-mailtd auth login tm_pro_xxxxxxxx...
-
-# Create emails without PoW, supports custom domains
-mailtd quick
-mailtd create user@custom.com
-```
-
 ## Commands
 
 | Command | Description |
 |---------|-------------|
 | `mailtd quick` | Create a random email instantly |
 | `mailtd create <addr> [pw]` | Create a specific email address |
-| `mailtd login <addr> [pw]` | Sign in to an existing mailbox |
 | `mailtd inbox` | List messages |
 | `mailtd read [id]` | Read a message |
 | `mailtd wait` | Wait for the next email |
@@ -102,8 +92,8 @@ mailtd create user@custom.com
 
 | Command | Description |
 |---------|-------------|
-| `auth login <token>` | Authenticate with Pro API token |
-| `auth logout` | Remove saved Pro token |
+| `auth login <token>` | Authenticate with API token |
+| `auth logout` | Remove saved token |
 | `pro me` | Show Pro account info |
 | `pro accounts list` | List Pro mailboxes |
 | `pro domains add <domain>` | Add a custom domain |
@@ -151,7 +141,7 @@ Add to `.cursor/mcp.json`:
 }
 ```
 
-12 tools are exposed: `list_domains`, `create_account`, `quick_account`, `login`, `whoami`, `inbox`, `read_message`, `delete_message`, `delete_account`, `wait_for_email`, `list_accounts`, `switch_account`.
+11 tools are exposed: `list_domains`, `create_account`, `quick_account`, `whoami`, `inbox`, `read_message`, `delete_message`, `delete_account`, `wait_for_email`, `list_accounts`, `switch_account`.
 
 ## Environment Variables
 
@@ -166,7 +156,7 @@ Add to `.cursor/mcp.json`:
 |------|-------------|
 | `--api <url>` | Override API base URL (default: `https://api.mail.td`) |
 | `--token <token>` | Override bearer token |
-| `--account <id>` | Override account ID |
+| `--account <id>` | Override account ID or email address |
 | `--json` | Force JSON output |
 
 ## Exit Codes

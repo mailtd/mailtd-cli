@@ -22,12 +22,12 @@ func init() {
 		Short: "Authenticate with a Pro API token",
 		Long: `Save a Pro API token for CLI usage.
 Create a token at https://mail.td/pro/tokens, then run:
-  mailtd auth login tm_pro_xxxxxxxx...`,
+  mailtd auth login td_xxxxxxxx...`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			token := strings.TrimSpace(args[0])
-			if !strings.HasPrefix(token, "tm_pro_") {
-				return fmt.Errorf("invalid token format: must start with tm_pro_")
+			if !strings.HasPrefix(token, "td_") {
+				return fmt.Errorf("invalid token format: must start with td_")
 			}
 			c := newProClientWith(token)
 			data, err := c.Get("/api/user/me")

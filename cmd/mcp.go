@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 
 	"github.com/mailtd/mailtd-cli/internal/client"
-	"github.com/mailtd/mailtd-cli/internal/pow"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
 )
@@ -57,10 +55,9 @@ func cfgAtomicSave(mutate func()) error {
 
 func saveToken(data []byte, address string) error {
 	var resp struct {
-		ID                      string `json:"id"`
-		Address                 string `json:"address"`
-		Token                   string `json:"token"`
-		SuggestedNextDifficulty int    `json:"suggested_next_difficulty"`
+		ID      string `json:"id"`
+		Address string `json:"address"`
+		Token   string `json:"token"`
 	}
 	if json.Unmarshal(data, &resp) == nil && resp.Token != "" {
 		addr := resp.Address
@@ -69,9 +66,6 @@ func saveToken(data []byte, address string) error {
 		}
 		return cfgAtomicSave(func() {
 			cfg.SetMailbox(addr, resp.Token, resp.ID)
-			if resp.SuggestedNextDifficulty > 0 {
-				cfg.PoWDifficulty = resp.SuggestedNextDifficulty
-			}
 		})
 	}
 	return nil
@@ -106,8 +100,8 @@ func mcpClient() *client.Client {
 	return newClient()
 }
 
-// mcpResolveCreateAuth returns the token and skipPoW flag with cfg read-locked.
-func mcpResolveCreateAuth() (string, bool, error) {
+// mcpResolveCreateAuth returns the token with cfg read-locked.
+func mcpResolveCreateAuth() (string, error) {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
 	return resolveCreateAuth()
@@ -140,7 +134,7 @@ func registerTools(s *mcp.Server) {
 		Name:        "create_account",
 		Description: "Create a new email address with a specific address and password",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in credInput) (*mcp.CallToolResult, any, error) {
-		token, skipPoW, err := mcpResolveCreateAuth()
+		token, err := mcpResolveCreateAuth()
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -148,12 +142,7 @@ func registerTools(s *mcp.Server) {
 		authKey := deriveAuthKey(in.Address, in.Password)
 		body := map[string]any{"address": in.Address, "auth_key": authKey}
 
-		var data []byte
-		if skipPoW {
-			data, err = c.Post("/api/accounts", body)
-		} else {
-			data, err = mcpSolveInlinePoW(c, body, in.Address)
-		}
+		data, err := c.Post("/api/accounts", body)
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -168,7 +157,7 @@ func registerTools(s *mcp.Server) {
 		Name:        "quick_account",
 		Description: "Create a random email address instantly, returns address and password",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-		token, skipPoW, err := mcpResolveCreateAuth()
+		token, err := mcpResolveCreateAuth()
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -207,11 +196,7 @@ func registerTools(s *mcp.Server) {
 		authKey := deriveAuthKey(address, password)
 		body := map[string]any{"address": address, "auth_key": authKey}
 
-		if skipPoW {
-			data, err = c.Post("/api/accounts", body)
-		} else {
-			data, err = mcpSolveInlinePoW(c, body, address)
-		}
+		data, err = c.Post("/api/accounts", body)
 		if err != nil {
 			return errResult(err), nil, nil
 		}
@@ -225,22 +210,6 @@ func registerTools(s *mcp.Server) {
 		}
 		out, _ := json.Marshal(result)
 		return textResult(string(out)), nil, nil
-	})
-
-	// ── login ──
-	mcp.AddTool(s, &mcp.Tool{
-		Name:        "login",
-		Description: "Log in to an existing mailbox",
-	}, func(ctx context.Context, req *mcp.CallToolRequest, in credInput) (*mcp.CallToolResult, any, error) {
-		authKey := deriveAuthKey(in.Address, in.Password)
-		data, err := mcpClient().Post("/api/token", map[string]string{"address": in.Address, "auth_key": authKey})
-		if err != nil {
-			return errResult(err), nil, nil
-		}
-		if err := saveToken(data, in.Address); err != nil {
-			return errResult(err), nil, nil
-		}
-		return textResult(string(data)), nil, nil
 	})
 
 	// ── whoami ──
@@ -402,26 +371,3 @@ func registerTools(s *mcp.Server) {
 }
 
 func ptr[T any](v T) *T { return &v }
-
-// mcpSolveInlinePoW solves a stateless inline PoW and handles step-up retry.
-func mcpSolveInlinePoW(c *client.Client, body map[string]any, address string) ([]byte, error) {
-	// Normalize address — server verifies PoW against lowercased form.
-	address = strings.ToLower(strings.TrimSpace(address))
-	sol := pow.SolveInline(address, cachedDifficulty())
-	body["pow"] = sol
-
-	data, err := c.Post("/api/accounts", body)
-	if err != nil {
-		return nil, err
-	}
-
-	// Handle step-up retry.
-	var stepUp pow.StepUpChallenge
-	if err := json.Unmarshal(data, &stepUp); err == nil && stepUp.Status == "retry" {
-		retrySol := pow.SolveInline(address, stepUp.RequiredDifficulty)
-		retrySol.Token = stepUp.Token
-		body["pow"] = retrySol
-		return c.Post("/api/accounts", body)
-	}
-	return data, nil
-}

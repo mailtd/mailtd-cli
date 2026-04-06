@@ -13,24 +13,12 @@ go install github.com/mailtd/mailtd-cli@latest
 
 ## Authentication
 
-Tokens are stored in `~/.config/mailtd/config.json`. Two authentication modes:
-
-### Free Users (no login required)
-Free users can create mailboxes directly — the CLI automatically solves a proof-of-work (PoW) challenge before creating the account.
+Tokens are stored in `~/.config/mailtd/config.json`. Authenticate with an API token (`td_...`), created in the [Pro dashboard](https://mail.td/pro/dashboard) or via the API.
 
 ```bash
-mailtd create user@mail.td mypassword    # solves PoW automatically
-mailtd quick                              # random address, solves PoW automatically
-mailtd login user@mail.td mypassword      # sign in to existing mailbox (no PoW needed)
-```
-
-### Pro Users (API token)
-Pro users authenticate with a long-lived API token (`tm_pro_...`), created in the [Pro dashboard](https://mail.td/pro/dashboard) or via the API. Pro users skip PoW entirely.
-
-```bash
-mailtd auth login tm_pro_xxxxxxxx...      # save Pro API token
-mailtd create user@custom.com mypassword  # no PoW, supports custom domains
-mailtd quick                              # no PoW
+mailtd auth login td_xxxxxxxx...      # save API token
+mailtd create user@custom.com mypassword  # supports custom domains
+mailtd quick                              # random address
 ```
 
 ## Commands
@@ -46,22 +34,13 @@ List available email domains.
 Create a new email address.
 - `address`: full email (e.g. `user@mail.td`)
 - `password`: mailbox password (prompted if omitted)
-- Free users: automatically solves PoW challenge before creating
-- Pro users: skips PoW, supports custom domains
+- Supports custom domains
 - Auto-saves token to config
-- Errors: `address_taken` (409), `invalid_address` (400), `proof of work required` (400)
-
-#### `mailtd login <address> [password]`
-Sign in to an existing mailbox.
-- No PoW required (login never needs PoW)
-- Auto-saves token to config
-- Errors: `invalid_credentials` (401)
+- Errors: `address_taken` (409), `invalid_address` (400)
 
 #### `mailtd quick`
 Create a random email address instantly.
 - Picks default domain, generates random local part and password
-- Free users: solves PoW automatically
-- Pro users: skips PoW
 - Prints address and password
 - Auto-saves token
 
@@ -110,15 +89,15 @@ Remove a saved mailbox from local config.
 #### `mailtd logout`
 Remove current mailbox from saved accounts.
 
-### Pro Authentication
+### Authentication
 
 #### `mailtd auth login <api-token>`
-Authenticate with a Pro API token (`tm_pro_...`). Verifies the token against the API and saves it.
+Authenticate with an API token (`td_...`). Verifies the token against the API and saves it.
 - Create tokens at https://mail.td/pro/dashboard
-- Token must start with `tm_pro_`
+- Token must start with `td_`
 
 #### `mailtd auth logout`
-Remove saved Pro API token.
+Remove saved API token.
 
 ### Pro Commands
 
@@ -190,14 +169,11 @@ Health check: API connectivity, token validity, config location, detected AI age
 
 ## Rate Limits
 
-| User Type | Endpoint | Rate Limit |
-|-----------|----------|------------|
-| Free | `POST /api/accounts` (create mailbox) | 1 per 8 seconds per IP + PoW |
-| Free | Authenticated endpoints | 8 requests per second per IP |
-| Pro | Authenticated endpoints | 20 requests per second per IP |
-| Public | Unauthenticated endpoints | 8 requests per second per IP |
-
-**Important for AI agents:** When creating free mailboxes, the PoW solve time acts as natural rate limiting. Reading messages, listing inbox, and WebSocket connections are not affected by the creation rate limit.
+| Endpoint | Rate Limit |
+|----------|------------|
+| Authenticated endpoints | 20 requests per second per IP |
+| Account creation | 8 requests per second per IP |
+| Public endpoints | 8 requests per second per IP |
 
 ## Non-TTY Behavior
 
@@ -206,12 +182,8 @@ When stdout is not a terminal (piped, called by AI agent, CI/CD), output automat
 ## Common Patterns
 
 ```bash
-# Free user: create and wait for email
-mailtd quick
-mailtd wait
-
-# Pro user: authenticate once, then create freely
-mailtd auth login tm_pro_xxxxxxxx...
+# Authenticate once, then create freely
+mailtd auth login td_xxxxxxxx...
 mailtd quick
 
 # Script: create, wait, read
@@ -227,4 +199,4 @@ mailtd watch --json | while read line; do echo "$line" | jq .subject; done
 
 All errors follow: `{"error": "error_code", "message": "Human-readable message"}`
 
-Common error codes: `invalid_credentials`, `invalid_token`, `address_taken`, `not_found`, `payment_required`, `proof of work required`, `rate_limit_exceeded`
+Common error codes: `invalid_credentials`, `invalid_token`, `address_taken`, `not_found`, `payment_required`, `rate_limit_exceeded`

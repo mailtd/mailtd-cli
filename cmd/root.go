@@ -1,12 +1,9 @@
 package cmd
 
 import (
-	"encoding/base64"
-	"encoding/json"
 	"fmt"
 	"os"
 	"runtime"
-	"strings"
 
 	"github.com/mailtd/mailtd-cli/internal/client"
 	"github.com/mailtd/mailtd-cli/internal/color"
@@ -107,21 +104,17 @@ func newClient() *client.Client {
 	return client.New(cfg.API, token)
 }
 
-// resolveCreateAuth determines which token to use for account creation and
-// whether PoW can be skipped. Priority: --token/MAILTD_TOKEN > cfg.ProToken > anonymous.
-// Only a confirmed Pro token (tm_pro_ prefix) skips PoW.
-// Returns (token, skipPoW, error).
-func resolveCreateAuth() (string, bool, error) {
+// resolveCreateAuth determines which token to use for account creation.
+// Priority: --token/MAILTD_TOKEN > cfg.ProToken.
+// Returns (token, error).
+func resolveCreateAuth() (string, error) {
 	if flagToken != "" {
-		if strings.HasPrefix(flagToken, "tm_pro_") {
-			return flagToken, true, nil
-		}
-		return "", false, fmt.Errorf("account creation requires a Pro token (tm_pro_...) or no --token flag (free with PoW).\nA mailbox JWT cannot be used to create new accounts.")
+		return flagToken, nil
 	}
 	if cfg.ProToken != "" {
-		return cfg.ProToken, true, nil
+		return cfg.ProToken, nil
 	}
-	return "", false, nil
+	return "", fmt.Errorf("no API token configured — run 'mailtd auth login <token>' first")
 }
 
 // newCreateClient returns a client for the account-creation endpoint using
@@ -144,53 +137,23 @@ func newProClientWith(token string) *client.Client {
 
 // accountPath returns the account-scoped API prefix, e.g. "/api/accounts/uuid".
 // Resolution priority:
-//  1. --account flag (explicit override)
-//  2. --token / MAILTD_TOKEN → decode JWT to extract account ID from "sub" claim
-//  3. Local config (cfg.ActiveAccountID)
+//  1. --account flag (explicit override, accepts UUID or email address)
+//  2. Local config (cfg.ActiveAccountID or cfg.ActiveMailbox)
 func accountPath() (string, error) {
 	// 1. Explicit --account flag
 	if flagAccount != "" {
 		return "/api/accounts/" + flagAccount, nil
 	}
 
-	// 2. Token override → decode JWT payload to get account ID
-	if flagToken != "" {
-		if id, err := accountIDFromJWT(flagToken); err == nil && id != "" {
-			return "/api/accounts/" + id, nil
-		}
-		// Not a JWT (e.g. Pro API token) — fall through to config
-	}
-
-	// 3. Local config
+	// 2. Local config — prefer account ID, fall back to email address
 	id := cfg.ActiveAccountID()
-	if id == "" {
-		if cfg.ActiveMailbox == "" {
-			return "", fmt.Errorf("no active mailbox — run 'mailtd login' or 'mailtd create' first")
-		}
-		return "", fmt.Errorf("account ID missing — run 'mailtd login %s' to refresh", cfg.ActiveMailbox)
+	if id != "" {
+		return "/api/accounts/" + id, nil
 	}
-	return "/api/accounts/" + id, nil
-}
-
-// accountIDFromJWT decodes a JWT payload (without signature verification) and
-// extracts the "sub" claim which contains the account ID.
-func accountIDFromJWT(token string) (string, error) {
-	parts := strings.SplitN(token, ".", 3)
-	if len(parts) != 3 {
-		return "", fmt.Errorf("not a JWT")
+	if cfg.ActiveMailbox != "" {
+		return "/api/accounts/" + cfg.ActiveMailbox, nil
 	}
-	// Base64url decode the payload (second segment)
-	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
-	if err != nil {
-		return "", err
-	}
-	var claims struct {
-		Sub string `json:"sub"`
-	}
-	if err := json.Unmarshal(payload, &claims); err != nil {
-		return "", err
-	}
-	return claims.Sub, nil
+	return "", fmt.Errorf("no active mailbox — run 'mailtd create' or 'mailtd quick' first")
 }
 
 // shouldCheckUpdate returns false for commands where update checks are unnecessary.

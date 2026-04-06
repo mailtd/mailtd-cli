@@ -19,7 +19,6 @@ type Config struct {
 	ActiveMailbox  string              `json:"active_mailbox,omitempty"`
 	Mailboxes      map[string]*Mailbox `json:"mailboxes,omitempty"`
 	ProToken       string              `json:"pro_token,omitempty"`
-	PoWDifficulty  int                 `json:"pow_difficulty,omitempty"`
 }
 
 func configPath() string {
