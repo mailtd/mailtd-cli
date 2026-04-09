@@ -15,6 +15,22 @@ import (
 // cfgMu protects the global cfg during concurrent MCP tool calls.
 var cfgMu sync.RWMutex
 
+// mcpPollerTarget builds a pollerTarget under cfgMu read lock, ensuring
+// accountPath and client come from the same config snapshot.
+func mcpPollerTarget() (pollerTarget, error) {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
+
+	ap, err := accountPath()
+	if err != nil {
+		return pollerTarget{}, err
+	}
+	return pollerTarget{
+		accountPath: ap,
+		client:      newClient(),
+	}, nil
+}
+
 func init() {
 	rootCmd.AddCommand(&cobra.Command{
 		Use:   "mcp",
@@ -317,20 +333,21 @@ func registerTools(s *mcp.Server) {
 		Name:        "wait_for_email",
 		Description: "Wait for the next email to arrive (blocks until received)",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-		cfgMu.RLock()
-		apiURL := cfg.API
-		token := activeToken()
-		cfgMu.RUnlock()
-		conn, err := dialWS(apiURL, token)
+		target, err := mcpPollerTarget()
 		if err != nil {
 			return errResult(err), nil, nil
 		}
-		defer conn.Close()
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
+		msgCh, errCh := startPoller(ctx, target)
+
+		select {
+		case msg := <-msgCh:
+			data, _ := json.Marshal(msg)
+			return textResult(string(data)), nil, nil
+		case err := <-errCh:
 			return errResult(err), nil, nil
+		case <-ctx.Done():
+			return errResult(ctx.Err()), nil, nil
 		}
-		return textResult(string(msg)), nil, nil
 	})
 
 	// ── list_accounts ──

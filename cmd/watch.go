@@ -1,14 +1,14 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
 	"os/signal"
 	"strings"
-	"sync/atomic"
+	"syscall"
 
-	"github.com/gorilla/websocket"
 	"github.com/mailtd/mailtd-cli/internal/color"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -24,63 +24,51 @@ type watchEmail struct {
 func init() {
 	rootCmd.AddCommand(&cobra.Command{
 		Use:   "watch",
-		Short: "Watch for new emails in real-time (WebSocket)",
+		Short: "Watch for new emails in real-time",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			conn, err := dialWS(cfg.API, activeToken())
+			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+
+			target, err := pollerTargetFromConfig()
 			if err != nil {
 				return err
 			}
-			defer conn.Close()
 
-			// Non-interactive mode (pipe / --json)
+			msgCh, errCh := startPoller(ctx, target)
+
 			if flagJSON || !term.IsTerminal(int(os.Stdin.Fd())) {
-				return watchPlain(conn)
+				return watchPlain(ctx, msgCh, errCh)
 			}
-
-			return watchInteractive(conn)
+			return watchInteractive(ctx, cancel, msgCh, errCh)
 		},
 	})
 }
 
-// watchPlain is the original streaming output mode.
-func watchPlain(conn *websocket.Conn) error {
-	var stopped atomic.Bool
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	defer signal.Stop(sig)
-
-	go func() {
-		<-sig
-		stopped.Store(true)
-		conn.Close()
-	}()
-
+// watchPlain is the streaming output mode.
+func watchPlain(ctx context.Context, msgCh <-chan pollMessage, errCh <-chan error) error {
 	if !flagJSON {
 		fmt.Println(color.Green("Watching for new emails...") + " (Ctrl+C to stop)")
 	}
 
 	for {
-		_, msg, err := conn.ReadMessage()
-		if err != nil {
-			if stopped.Load() {
-				return nil
+		select {
+		case msg := <-msgCh:
+			if flagJSON {
+				data, _ := json.Marshal(msg)
+				fmt.Println(string(data))
+				continue
 			}
-			return fmt.Errorf("connection lost: %w", err)
+			subj := msg.Subject
+			if subj == "" {
+				subj = "(no subject)"
+			}
+			fmt.Printf("%s %s\n  From: %s  To: %s  %s\n\n",
+				color.Green("New:"), color.Bold(subj), msg.From, msg.Address, color.Dim(msg.ID))
+		case err := <-errCh:
+			return err
+		case <-ctx.Done():
+			return nil
 		}
-		if flagJSON {
-			fmt.Println(string(msg))
-			continue
-		}
-		var email watchEmail
-		if err := json.Unmarshal(msg, &email); err != nil {
-			continue
-		}
-		subj := email.Subject
-		if subj == "" {
-			subj = "(no subject)"
-		}
-		fmt.Printf("%s %s\n  From: %s  To: %s  %s\n\n",
-			color.Green("New:"), color.Bold(subj), email.From, email.Address, color.Dim(email.ID))
 	}
 }
 
@@ -102,13 +90,11 @@ type emailAttachment struct {
 	Size        int64  `json:"size"`
 }
 
-// detailResult is sent back from the async loader to the main event loop.
 type detailResult struct {
 	detail *emailDetail
 	err    error
 }
 
-// loadEmailDetail fetches a single email. Pure I/O, no rendering, no stdin.
 func loadEmailDetail(msgID string) detailResult {
 	ap, err := accountPath()
 	if err != nil {
@@ -126,7 +112,6 @@ func loadEmailDetail(msgID string) detailResult {
 	return detailResult{detail: &d}
 }
 
-// renderEmailDetail draws the email detail screen. No I/O besides stdout.
 func renderEmailDetail(d *emailDetail) {
 	fmt.Print("\033[2J\033[H")
 	fmt.Printf("%s %s\r\n", color.Bold("From:"), d.From)
@@ -159,15 +144,12 @@ func renderEmailDetail(d *emailDetail) {
 	fmt.Printf("\r\n%s\r\n", color.Dim("Press any key to go back..."))
 }
 
-// renderDetailError draws the error screen when loading fails.
 func renderDetailError(err error) {
 	fmt.Print("\033[2J\033[H")
 	fmt.Printf("%s %v\r\n", color.Red("Error:"), err)
 	fmt.Printf("\r\n%s\r\n", color.Dim("Press any key to go back..."))
 }
 
-// showEmailDetailSync is used by non-event-loop callers (e.g. inbox interactive mode).
-// It loads, renders, and waits for a key press on stdin directly.
 func showEmailDetailSync(msgID string) {
 	result := loadEmailDetail(msgID)
 	if result.err != nil {
@@ -179,16 +161,13 @@ func showEmailDetailSync(msgID string) {
 	os.Stdin.Read(b)
 }
 
-// renderLoading draws a loading indicator.
 func renderLoading(msgID string) {
 	fmt.Print("\033[2J\033[H")
 	fmt.Printf("Loading %s...\r\n", color.Dim(shortID(msgID, 8)))
 }
 
 // watchInteractive shows a TUI list of received emails with arrow-key navigation.
-// All stdin reads go through a single keyCh goroutine. The main loop uses select
-// to handle keys, WebSocket messages, detail loading results, signals, and errors.
-func watchInteractive(conn *websocket.Conn) error {
+func watchInteractive(ctx context.Context, cancel context.CancelFunc, msgCh <-chan pollMessage, errCh <-chan error) error {
 	oldState, err := term.MakeRaw(int(os.Stdin.Fd()))
 	if err != nil {
 		return fmt.Errorf("failed to set raw mode: %w", err)
@@ -200,28 +179,28 @@ func watchInteractive(conn *websocket.Conn) error {
 		n    int
 	}
 
-	msgCh    := make(chan watchEmail, 16)
-	errCh    := make(chan error, 1)
-	keyCh    := make(chan keyEvent, 16)
+	localMsgCh := make(chan watchEmail, 16)
+	keyCh := make(chan keyEvent, 16)
 	detailCh := make(chan detailResult, 1)
 
-	// WebSocket reader — only goroutine that reads conn
+	// Bridge pollMessage -> watchEmail
 	go func() {
 		for {
-			_, msg, err := conn.ReadMessage()
-			if err != nil {
-				errCh <- fmt.Errorf("connection lost: %w", err)
+			select {
+			case pm := <-msgCh:
+				localMsgCh <- watchEmail{
+					ID:      pm.ID,
+					From:    pm.From,
+					Subject: pm.Subject,
+					Address: pm.Address,
+				}
+			case <-ctx.Done():
 				return
 			}
-			var email watchEmail
-			if err := json.Unmarshal(msg, &email); err != nil {
-				continue
-			}
-			msgCh <- email
 		}
 	}()
 
-	// Keyboard reader — only goroutine that reads os.Stdin
+	// Keyboard reader
 	go func() {
 		buf := make([]byte, 3)
 		for {
@@ -235,16 +214,11 @@ func watchInteractive(conn *websocket.Conn) error {
 		}
 	}()
 
-	// Signal handler
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
-	defer signal.Stop(sig)
-
 	var (
 		emails   []watchEmail
 		selected int
-		viewing  bool    // true = detail or loading screen
-		loading  bool    // true = waiting for detailCh
+		viewing  bool
+		loading  bool
 	)
 
 	renderList := func() {
@@ -275,10 +249,9 @@ func watchInteractive(conn *websocket.Conn) error {
 
 	renderList()
 
-	// Single event loop — all state managed here, no stdin reads elsewhere
 	for {
 		select {
-		case email := <-msgCh:
+		case email := <-localMsgCh:
 			emails = append([]watchEmail{email}, emails...)
 			if len(emails) > 1 {
 				selected++
@@ -286,7 +259,6 @@ func watchInteractive(conn *websocket.Conn) error {
 			if !viewing {
 				renderList()
 			}
-			// If viewing/loading, emails updated in memory; user sees it when returning to list
 
 		case result := <-detailCh:
 			loading = false
@@ -295,40 +267,35 @@ func watchInteractive(conn *websocket.Conn) error {
 			} else {
 				renderEmailDetail(result.detail)
 			}
-			// Stay in viewing=true, wait for any key to go back
 
-		case wsErr := <-errCh:
+		case err := <-errCh:
 			fmt.Print("\033[2J\033[H")
-			conn.Close()
-			return wsErr
+			cancel()
+			return err
 
-		case <-sig:
+		case <-ctx.Done():
 			fmt.Print("\033[2J\033[H")
-			conn.Close()
 			return nil
 
 		case key := <-keyCh:
-			// --- Detail/loading state: any key returns to list ---
 			if viewing && !loading {
 				viewing = false
 				renderList()
 				continue
 			}
 			if loading {
-				// Ignore keys while loading
 				continue
 			}
 
-			// --- List state ---
 			count := len(emails)
 
 			if key.n == 1 {
 				switch key.data[0] {
 				case 'q', 3: // q or Ctrl+C
 					fmt.Print("\033[2J\033[H")
-					conn.Close()
+					cancel()
 					return nil
-				case 13: // Enter — load and view selected
+				case 13: // Enter
 					if count > 0 {
 						msgID := emails[selected].ID
 						viewing = true
@@ -336,12 +303,12 @@ func watchInteractive(conn *websocket.Conn) error {
 						renderLoading(msgID)
 						go func() { detailCh <- loadEmailDetail(msgID) }()
 					}
-				case 'k': // vim up
+				case 'k':
 					if selected > 0 {
 						selected--
 					}
 					renderList()
-				case 'j': // vim down
+				case 'j':
 					if selected < count-1 {
 						selected++
 					}

@@ -3,6 +3,8 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"os/signal"
+	"syscall"
 
 	"github.com/spf13/cobra"
 )
@@ -12,39 +14,38 @@ func init() {
 		Use:   "wait",
 		Short: "Wait for the next email to arrive",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			conn, err := dialWS(cfg.API, activeToken())
+			ctx, cancel := signal.NotifyContext(cmd.Context(), syscall.SIGINT, syscall.SIGTERM)
+			defer cancel()
+
+			target, err := pollerTargetFromConfig()
 			if err != nil {
 				return err
 			}
-			defer conn.Close()
 
 			if !flagJSON {
 				fmt.Println("Waiting for new email...")
 			}
 
-			_, msg, err := conn.ReadMessage()
-			if err != nil {
+			msgCh, errCh := startPoller(ctx, target)
+
+			select {
+			case msg := <-msgCh:
+				if flagJSON {
+					data, _ := json.Marshal(msg)
+					fmt.Println(string(data))
+					return nil
+				}
+				fmt.Printf("New email received!\n")
+				fmt.Printf("ID:      %s\n", msg.ID)
+				fmt.Printf("From:    %s\n", msg.From)
+				fmt.Printf("Subject: %s\n", msg.Subject)
+				fmt.Printf("\nUse 'mailtd read %s' to read the full message.\n", msg.ID)
+				return nil
+			case err := <-errCh:
 				return err
-			}
-			if flagJSON {
-				fmt.Println(string(msg))
+			case <-ctx.Done():
 				return nil
 			}
-			var email struct {
-				ID      string `json:"id"`
-				From    string `json:"from"`
-				Subject string `json:"subject"`
-				Address string `json:"address"`
-			}
-			if err := json.Unmarshal(msg, &email); err != nil {
-				return fmt.Errorf("parsing response: %w", err)
-			}
-			fmt.Printf("New email received!\n")
-			fmt.Printf("ID:      %s\n", email.ID)
-			fmt.Printf("From:    %s\n", email.From)
-			fmt.Printf("Subject: %s\n", email.Subject)
-			fmt.Printf("\nUse 'mailtd read %s' to read the full message.\n", email.ID)
-			return nil
 		},
 	})
 }
