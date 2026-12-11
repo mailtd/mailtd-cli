@@ -1,0 +1,35 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.mailtd/mailtd-cli",
+  "title": "Mail.td",
+  "description": "Temporary email CLI and MCP server — password-protected disposable inboxes for AI agents.",
+  "websiteUrl": "https://mail.td",
+  "repository": {
+    "url": "https://github.com/mailtd/mailtd-cli",
+    "source": "github"
+  },
+  "version": "1.4.0",
+  "packages": [
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/mailtd/mailtd-cli:1.4.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "MAILTD_TOKEN",
+          "description": "Optional Mail.td Pro API token (td_...) for higher quotas, 7-day retention, and custom domains. Omit for free anonymous inboxes.",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "MAILTD_API",
+          "description": "Optional Mail.td API base URL override (defaults to https://api.mail.td).",
+          "isRequired": false,
+          "isSecret": false
+        }
+      ]
+    }
+  ]
+}
