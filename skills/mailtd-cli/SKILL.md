@@ -13,12 +13,13 @@ go install github.com/mailtd/mailtd-cli@latest
 
 ## Authentication
 
-Tokens are stored in `~/.config/mailtd/config.json`. Authenticate with an API token (`td_...`), created in the [Pro dashboard](https://mail.td/pro/dashboard) or via the API.
+Tokens are stored in your user config directory (`mailtd/config.json`). Authenticate with a Free or Pro API token (`td_...`), created at [https://mail.td/pro/tokens](https://mail.td/pro/tokens) or via the API.
 
 ```bash
-mailtd auth login td_xxxxxxxx...      # save API token
-mailtd create user@custom.com mypassword  # supports custom domains
-mailtd quick                              # random address
+mailtd auth login td_xxxxxxxx...       # save API token (Free or Pro)
+mailtd quick                           # random address & password, auto-assigned domain
+mailtd create alice mypassword         # custom username & password, auto-assigned domain
+mailtd create alice@custom.com pass    # Pro custom domain
 ```
 
 ## Commands
@@ -26,22 +27,21 @@ mailtd quick                              # random address
 ### Mailbox Operations
 
 #### `mailtd domains`
-List available email domains.
-- Output: domain names, marks default domain
-- No auth required
+Show an assigned system/Pro domain plus any verified custom domains for the authenticated account.
+- Uses your saved API token when available (Pro users get their configured Pro-domain probability + verified custom domains)
+- Optional: `quick` and `create` assign a domain automatically
 
-#### `mailtd create <address> [password]`
+#### `mailtd create <username-or-address> [password]`
 Create a new email address.
-- `address`: full email (e.g. `user@mail.td`)
-- `password`: mailbox password (prompted if omitted)
-- Supports custom domains
+- `username-or-address`: bare username (e.g. `alice`, domain auto-assigned) or full email (e.g. `alice@custom.com`)
+- `password`: optional mailbox password (interactive prompt on TTY with Enter for random; auto-generated in non-TTY; or use `--password-stdin`)
 - Auto-saves token to config
-- Errors: `address_taken` (409), `invalid_address` (400)
+- Errors: `address_taken` (409), `invalid address format` (400), `custom_domains_require_pro_plan` (400), `domain_requires_pro_plan` (403)
 
 #### `mailtd quick`
 Create a random email address instantly.
-- Picks default domain, generates random local part and password
-- Prints address and password
+- Auto-assigns a system/Pro domain, generates random local part and password
+- Prints address and password (and includes `password` in JSON output)
 - Auto-saves token
 
 #### `mailtd whoami` (alias: `me`)
@@ -93,7 +93,7 @@ Remove current mailbox from saved accounts.
 
 #### `mailtd auth login <api-token>`
 Authenticate with an API token (`td_...`). Verifies the token against the API and saves it.
-- Create tokens at https://mail.td/pro/dashboard
+- Create tokens at https://mail.td/pro/tokens
 - Token must start with `td_`
 
 #### `mailtd auth logout`
@@ -187,7 +187,7 @@ mailtd auth login td_xxxxxxxx...
 mailtd quick
 
 # Script: create, wait, read
-mailtd create test@mail.td pass123
+mailtd create testuser pass123
 ID=$(mailtd wait --json | jq -r .id)
 mailtd read $ID --json
 

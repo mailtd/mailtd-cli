@@ -104,17 +104,24 @@ func newClient() *client.Client {
 	return client.New(cfg.API, token)
 }
 
+// optionalAPIToken returns the configured account API token (Free or Pro) if
+// available, without failing when unauthenticated.
+// Priority: --token/MAILTD_TOKEN > cfg.ProToken.
+func optionalAPIToken() string {
+	if flagToken != "" {
+		return flagToken
+	}
+	return cfg.ProToken
+}
+
 // resolveCreateAuth determines which token to use for account creation.
 // Priority: --token/MAILTD_TOKEN > cfg.ProToken.
 // Returns (token, error).
 func resolveCreateAuth() (string, error) {
-	if flagToken != "" {
-		return flagToken, nil
+	if tok := optionalAPIToken(); tok != "" {
+		return tok, nil
 	}
-	if cfg.ProToken != "" {
-		return cfg.ProToken, nil
-	}
-	return "", fmt.Errorf("no API token configured — run 'mailtd auth login <token>' first")
+	return "", fmt.Errorf("no API token configured — get a free or Pro token at https://mail.td/pro/tokens and run 'mailtd auth login <token>'")
 }
 
 // newCreateClient returns a client for the account-creation endpoint using

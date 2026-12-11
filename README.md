@@ -60,11 +60,14 @@ curl -fsSL https://raw.githubusercontent.com/mailtd/mailtd-cli/main/install.sh |
 ## Quick Start
 
 ```bash
-# Authenticate with an API token (created at https://mail.td/pro/dashboard)
+# Authenticate with a Free or Pro API token (created at https://mail.td/pro/tokens)
 mailtd auth login td_xxxxxxxx...
 
-# Create a random email instantly
+# Create a random email instantly (auto-assigns a system/Pro domain)
 mailtd quick
+
+# Or create with a custom username (domain auto-assigned, password optional)
+mailtd create alice mypass123
 
 # Wait for the first email to arrive
 mailtd wait
@@ -78,12 +81,12 @@ mailtd read <message-id>
 | Command | Description |
 |---------|-------------|
 | `mailtd quick` | Create a random email instantly |
-| `mailtd create <addr> [pw]` | Create a specific email address |
+| `mailtd create <user\|addr> [pw]` | Create a new email address (omitting `@domain` auto-assigns one) |
 | `mailtd inbox` | List messages |
 | `mailtd read [id]` | Read a message |
 | `mailtd wait` | Wait for the next email |
 | `mailtd watch` | Watch for emails in real-time |
-| `mailtd domains` | List available domains |
+| `mailtd domains` | Show assigned system/Pro domain and verified custom domains |
 | `mailtd accounts` | Manage saved mailboxes |
 | `mailtd doctor` | Health check |
 

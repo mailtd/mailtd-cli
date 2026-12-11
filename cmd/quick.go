@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/big"
@@ -23,31 +22,9 @@ func init() {
 			}
 			c := newCreateClientWith(token)
 
-			// Get domains
-			data, err := c.Get("/api/domains")
+			domain, err := drawSystemDomain(c)
 			if err != nil {
 				return err
-			}
-			var domResp struct {
-				Domains []struct {
-					Domain  string `json:"domain"`
-					Default bool   `json:"default"`
-				} `json:"domains"`
-			}
-			if err := json.Unmarshal(data, &domResp); err != nil {
-				return fmt.Errorf("parsing domains: %w", err)
-			}
-			if len(domResp.Domains) == 0 {
-				return fmt.Errorf("no domains available")
-			}
-
-			// Pick default domain or first
-			domain := domResp.Domains[0].Domain
-			for _, d := range domResp.Domains {
-				if d.Default {
-					domain = d.Domain
-					break
-				}
 			}
 
 			// Generate random local part and password
@@ -64,7 +41,7 @@ func init() {
 			authKey := deriveAuthKey(address, password)
 			body := map[string]any{"address": address, "auth_key": authKey}
 
-			data, err = c.Post("/api/accounts", body)
+			data, err := c.Post("/api/accounts", body)
 			if err != nil {
 				return err
 			}
@@ -84,6 +61,13 @@ func init() {
 			}
 
 			if flagJSON {
+				result := map[string]any{"password": password}
+				if err := json.Unmarshal(data, &result); err == nil {
+					if out, err := json.Marshal(result); err == nil {
+						fmt.Println(string(out))
+						return nil
+					}
+				}
 				fmt.Println(string(data))
 				return nil
 			}
@@ -106,12 +90,4 @@ func randomString(n int) (string, error) {
 		sb.WriteByte(chars[idx.Int64()])
 	}
 	return sb.String(), nil
-}
-
-func randomHex(n int) (string, error) {
-	b := make([]byte, n)
-	if _, err := rand.Read(b); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(b), nil
 }

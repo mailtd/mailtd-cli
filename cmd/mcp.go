@@ -105,8 +105,8 @@ type addrInput struct {
 }
 
 type credInput struct {
-	Address  string `json:"address" jsonschema:"full email address, e.g. user@mail.td"`
-	Password string `json:"password" jsonschema:"password for the mailbox"`
+	Address  string `json:"address" jsonschema:"username (e.g. alice, domain auto-assigned) or full email address (e.g. alice@your-custom-domain.com)"`
+	Password string `json:"password,omitempty" jsonschema:"optional password for the mailbox; leave empty to auto-generate one"`
 }
 
 // mcpClient returns a Client with cfg read-locked for the duration of the read.
@@ -116,18 +116,24 @@ func mcpClient() *client.Client {
 	return newClient()
 }
 
-// mcpResolveCreateAuth returns the token with cfg read-locked.
-func mcpResolveCreateAuth() (string, error) {
+// mcpOptionalClient returns a Client using the optional account API token
+// (Free or Pro) under cfgMu read lock so cfg.API and cfg.ProToken are read atomically.
+func mcpOptionalClient() *client.Client {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
-	return resolveCreateAuth()
+	return client.New(cfg.API, optionalAPIToken())
 }
 
-// mcpActiveToken returns the active token with cfg read-locked.
-func mcpActiveToken() string {
+// mcpCreateClient resolves account-creation auth and constructs a Client
+// atomically under cfgMu read lock so cfg.API is never read unlocked.
+func mcpCreateClient() (*client.Client, error) {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
-	return activeToken()
+	token, err := resolveCreateAuth()
+	if err != nil {
+		return nil, err
+	}
+	return newCreateClientWith(token), nil
 }
 
 func registerTools(s *mcp.Server) {
@@ -136,27 +142,46 @@ func registerTools(s *mcp.Server) {
 	// ── list_domains ──
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "list_domains",
-		Description: "List available email domains",
+		Description: "Get an assigned system/Pro domain plus any verified custom domains for the authenticated account. Note: quick_account and create_account assign a domain automatically, so calling list_domains first is optional.",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-		data, err := mcpClient().Get("/api/domains")
+		domains, err := fetchAvailableDomains(mcpOptionalClient())
 		if err != nil {
 			return errResult(err), nil, nil
 		}
-		return textResult(string(data)), nil, nil
+		out, err := json.Marshal(map[string]any{"domains": domains})
+		if err != nil {
+			return errResult(err), nil, nil
+		}
+		return textResult(string(out)), nil, nil
 	})
 
 	// ── create_account ──
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "create_account",
-		Description: "Create a new email address with a specific address and password",
+		Description: "Create a new email address. Pass a bare username (e.g. alice) to auto-assign a system/Pro domain, or a full address (e.g. alice@custom.com) for a verified custom domain. Password is optional (auto-generated if omitted).",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, in credInput) (*mcp.CallToolResult, any, error) {
-		token, err := mcpResolveCreateAuth()
+		c, err := mcpCreateClient()
 		if err != nil {
 			return errResult(err), nil, nil
 		}
-		c := newCreateClientWith(token)
-		authKey := deriveAuthKey(in.Address, in.Password)
-		body := map[string]any{"address": in.Address, "auth_key": authKey}
+
+		address, err := resolveCreateAddress(c, in.Address)
+		if err != nil {
+			return errResult(err), nil, nil
+		}
+
+		password := in.Password
+		generatedPw := false
+		if password == "" {
+			password, err = randomString(8)
+			if err != nil {
+				return errResult(err), nil, nil
+			}
+			generatedPw = true
+		}
+
+		authKey := deriveAuthKey(address, password)
+		body := map[string]any{"address": address, "auth_key": authKey}
 
 		data, err := c.Post("/api/accounts", body)
 		if err != nil {
@@ -164,6 +189,14 @@ func registerTools(s *mcp.Server) {
 		}
 		if err := saveToken(data, ""); err != nil {
 			return errResult(err), nil, nil
+		}
+		if generatedPw {
+			result := map[string]any{"password": password}
+			if err := json.Unmarshal(data, &result); err == nil {
+				if out, err := json.Marshal(result); err == nil {
+					return textResult(string(out)), nil, nil
+				}
+			}
 		}
 		return textResult(string(data)), nil, nil
 	})
@@ -173,30 +206,14 @@ func registerTools(s *mcp.Server) {
 		Name:        "quick_account",
 		Description: "Create a random email address instantly, returns address and password",
 	}, func(ctx context.Context, req *mcp.CallToolRequest, _ emptyInput) (*mcp.CallToolResult, any, error) {
-		token, err := mcpResolveCreateAuth()
+		c, err := mcpCreateClient()
 		if err != nil {
 			return errResult(err), nil, nil
 		}
-		c := newCreateClientWith(token)
-		data, err := c.Get("/api/domains")
+
+		domain, err := drawSystemDomain(c)
 		if err != nil {
 			return errResult(err), nil, nil
-		}
-		var domResp struct {
-			Domains []struct {
-				Domain  string `json:"domain"`
-				Default bool   `json:"default"`
-			} `json:"domains"`
-		}
-		if err := json.Unmarshal(data, &domResp); err != nil || len(domResp.Domains) == 0 {
-			return errResult(fmt.Errorf("no domains available")), nil, nil
-		}
-		domain := domResp.Domains[0].Domain
-		for _, d := range domResp.Domains {
-			if d.Default {
-				domain = d.Domain
-				break
-			}
 		}
 
 		local, err := randomString(10)
@@ -212,7 +229,7 @@ func registerTools(s *mcp.Server) {
 		authKey := deriveAuthKey(address, password)
 		body := map[string]any{"address": address, "auth_key": authKey}
 
-		data, err = c.Post("/api/accounts", body)
+		data, err := c.Post("/api/accounts", body)
 		if err != nil {
 			return errResult(err), nil, nil
 		}

@@ -17,7 +17,7 @@ func init() {
 		Use:   "doctor",
 		Short: "Check CLI health: API connectivity, token validity, config",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			fmt.Println(color.Bold("Mail.cx CLI Doctor"))
+			fmt.Println(color.Bold("Mail.td CLI Doctor"))
 			fmt.Println()
 
 			// 1. Config
@@ -67,9 +67,9 @@ func init() {
 				fmt.Printf("  Active:     %s\n", color.Yellow("none"))
 			}
 
-			// 4. Pro token
+			// 4. API token
 			if cfg.ProToken == "" {
-				fmt.Printf("  Pro Token:  %s\n", color.Dim("not set"))
+				fmt.Printf("  API Token:  %s\n", color.Dim("not set"))
 			} else {
 				masked := cfg.ProToken
 				if len(masked) > 14 {
@@ -77,20 +77,22 @@ func init() {
 				} else {
 					masked = "***"
 				}
-				fmt.Printf("  Pro Token:  %s\n", masked)
+				fmt.Printf("  API Token:  %s\n", masked)
 				c := newProClient()
 				data, err := c.Get("/api/user/me")
 				if err != nil {
-					fmt.Printf("  Pro User:   %s\n", color.Red(fmt.Sprintf("INVALID (%s)", err)))
+					fmt.Printf("  Account:    %s\n", color.Red(fmt.Sprintf("INVALID (%s)", err)))
 				} else {
 					var me struct {
-						Email  string `json:"email"`
-						Status string `json:"status"`
+						Email      string `json:"email"`
+						Status     string `json:"status"`
+						Downgraded bool   `json:"downgraded"`
 					}
 					if err := json.Unmarshal(data, &me); err != nil {
-						fmt.Printf("  Pro User:   %s\n", color.Red(fmt.Sprintf("bad response: %s", err)))
+						fmt.Printf("  Account:    %s\n", color.Red(fmt.Sprintf("bad response: %s", err)))
 					} else {
-						fmt.Printf("  Pro User:   %s %s\n", color.Green(me.Email), color.Dim("("+me.Status+")"))
+						label := formatAccountPlanLabel(me.Status, me.Downgraded)
+						fmt.Printf("  Account:    %s %s\n", color.Green(me.Email), color.Dim("("+label+")"))
 					}
 				}
 			}

@@ -11,7 +11,7 @@ import (
 
 var authCmd = &cobra.Command{
 	Use:   "auth",
-	Short: "Manage Pro API token authentication",
+	Short: "Manage API token authentication",
 }
 
 func init() {
@@ -19,8 +19,8 @@ func init() {
 
 	authCmd.AddCommand(&cobra.Command{
 		Use:   "login <api-token>",
-		Short: "Authenticate with a Pro API token",
-		Long: `Save a Pro API token for CLI usage.
+		Short: "Authenticate with an API token (Free or Pro)",
+		Long: `Save your Mail.td API token (Free or Pro) for CLI usage.
 Create a token at https://mail.td/pro/tokens, then run:
   mailtd auth login td_xxxxxxxx...`,
 		Args: cobra.ExactArgs(1),
@@ -43,11 +43,12 @@ Create a token at https://mail.td/pro/tokens, then run:
 				return nil
 			}
 			var resp struct {
-				Email  string `json:"email"`
-				Status string `json:"status"`
+				Email      string `json:"email"`
+				Status     string `json:"status"`
+				Downgraded bool   `json:"downgraded"`
 			}
 			if err := json.Unmarshal(data, &resp); err == nil && resp.Email != "" {
-				fmt.Printf("Logged in as %s (%s). Token saved.\n", color.Green(resp.Email), resp.Status)
+				fmt.Printf("Logged in as %s (%s). Token saved.\n", color.Green(resp.Email), formatAccountPlanLabel(resp.Status, resp.Downgraded))
 			} else {
 				fmt.Println("Token saved.")
 			}
@@ -57,17 +58,17 @@ Create a token at https://mail.td/pro/tokens, then run:
 
 	authCmd.AddCommand(&cobra.Command{
 		Use:   "logout",
-		Short: "Remove saved Pro API token",
+		Short: "Remove saved API token",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if cfg.ProToken == "" {
-				fmt.Println("No Pro token saved.")
+				fmt.Println("No API token saved.")
 				return nil
 			}
 			cfg.ProToken = ""
 			if err := cfg.Save(); err != nil {
 				return fmt.Errorf("saving config: %w", err)
 			}
-			fmt.Println("Pro token removed.")
+			fmt.Println("API token removed.")
 			return nil
 		},
 	})
