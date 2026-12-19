@@ -1,9 +1,6 @@
 <p align="center">
   <a href="https://mail.td">
-    <picture>
-      <source media="(prefers-color-scheme: dark)" srcset="https://mail.td/logo-dark.svg">
-      <img src="https://mail.td/logo.svg" width="220" alt="Mail.td">
-    </picture>
+    <img src="https://mail.td/logo-readme.svg" width="180" alt="Mail.td">
   </a>
 </p>
 
