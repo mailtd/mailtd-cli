@@ -3,7 +3,7 @@ package cmd
 import (
 	"context"
 	"crypto/rand"
-	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -20,7 +20,8 @@ func init() {
 		Short: "Create a new email address (omitting @domain auto-assigns one)",
 		Long: `Create a new email address.
 
-Omit @domain to automatically assign a system/Pro domain, or pass a full
+Without a personal API token, creation uses local proof of work.
+Omit @domain to automatically assign a system domain, or pass a full
 address (e.g. alice@custom.com) for a Pro custom domain.
 
 Examples:
@@ -41,10 +42,10 @@ Examples:
 	rootCmd.AddCommand(&cobra.Command{
 		Use:   "quick",
 		Short: "Create a random mailbox and make it active",
-		Long: `Create a password-protected mailbox using your personal API token.
-Set MAILTD_TOKEN or run 'mailtd auth login' first. Each run creates a new
-mailbox and switches to it. Save the password when it appears. The local
-config saves the mailbox token, not the password.
+		Long: `Create a password-protected mailbox. Without a personal API token, the CLI
+solves the server's proof of work locally. Each run selects a new mailbox
+with a six-character password containing uppercase and lowercase letters
+and digits. Save it now. The local config saves only the mailbox token.
 
 Keep the output private. JSON output also includes the mailbox token.`,
 		Example: `  mailtd quick
@@ -56,41 +57,46 @@ Keep the output private. JSON output also includes the mailbox token.`,
 }
 
 func runCreate(cmd *cobra.Command, target, password string) error {
-	token, err := resolveCreateAuth()
-	if err != nil {
-		return err
-	}
-	result, err := createSavedMailbox(cmd.Context(), mailboxClient(token), target, password)
+	result, err := createSavedMailbox(cmd.Context(), target, password)
 	if err != nil {
 		return err
 	}
 	if flagJSON {
-		return writeResult(cmd, result, nil)
-	}
-	if target == "" {
-		fmt.Printf("%s  %s\n", color.Bold("Address:"), color.Green(result.Address))
+		if err := writeResult(cmd, result, nil); err != nil {
+			return err
+		}
 	} else {
-		fmt.Printf("%s %s\n", color.Green("Created:"), result.Address)
+		if target == "" {
+			fmt.Printf("%s  %s\n", color.Bold("Address:"), color.Green(result.Address))
+		} else {
+			fmt.Printf("%s %s\n", color.Green("Created:"), result.Address)
+		}
+		if result.Password != "" {
+			fmt.Printf("%s %s\n", color.Bold("Password:"), result.Password)
+		}
+		if target != "" {
+			fmt.Printf("ID:       %s\n", color.Dim(result.ID))
+		}
 	}
-	if result.Password != "" {
-		fmt.Printf("%s %s\n", color.Bold("Password:"), result.Password)
+	if result.SaveError != "" {
+		return errors.New(result.SaveError)
 	}
-	if target != "" {
-		fmt.Printf("ID:       %s\n", color.Dim(result.ID))
+	if !flagJSON {
+		fmt.Println("Switched to this mailbox.")
 	}
-	fmt.Println("Switched to this mailbox.")
 	return nil
 }
 
 type createdMailbox struct {
-	ID       string `json:"id"`
-	Address  string `json:"address"`
-	Token    string `json:"token"`
-	Password string `json:"password,omitempty"`
+	client.MailboxCredentials
+	Password  string `json:"password,omitempty"`
+	SaveError string `json:"save_error,omitempty"`
 }
 
-func createSavedMailbox(ctx context.Context, c *client.Client, target, password string) (*createdMailbox, error) {
-	if target == "" {
+func createSavedMailbox(ctx context.Context, target, password string) (*createdMailbox, error) {
+	c := newProClient()
+	quick := target == ""
+	if quick {
 		target = strings.ToLower(rand.Text()[:10])
 	}
 	address, err := resolveCreateAddress(ctx, c, target)
@@ -98,29 +104,28 @@ func createSavedMailbox(ctx context.Context, c *client.Client, target, password 
 		return nil, err
 	}
 	generated := password == ""
-	if generated {
+	if generated && quick {
+		password, err = quickPassword()
+		if err != nil {
+			return nil, err
+		}
+	} else if generated {
 		password = rand.Text()
 	}
-	data, err := c.Request(ctx, "POST", "/accounts", map[string]string{"address": address, "auth_key": deriveAuthKey(address, password)})
+	credentials, err := c.CreateSavedAccount(ctx, address, deriveAuthKey(address, password))
 	if err != nil {
 		return nil, err
 	}
-	var result createdMailbox
-	if err := json.Unmarshal(data, &result); err != nil {
-		return nil, fmt.Errorf("parsing mailbox: %w", err)
-	}
-	if result.ID == "" || result.Address == "" || result.Token == "" {
-		return nil, fmt.Errorf("incomplete mailbox creation response")
+	result := &createdMailbox{MailboxCredentials: credentials}
+	if generated {
+		result.Password = password
 	}
 	if err := cfgAtomicSave(func(next *config.Config) error {
 		next.SetMailbox(result.Address, result.Token, result.ID)
 		return nil
 	}); err != nil {
-		return nil, fmt.Errorf("mailbox created but saving config failed: %w", err)
+		// Creation already succeeded. Preserve the one-time password for recovery.
+		result.SaveError = fmt.Sprintf("mailbox created but not saved or activated: %v. Save the credentials now; do not repeat creation", err)
 	}
-	result.Password = ""
-	if generated {
-		result.Password = password
-	}
-	return &result, nil
+	return result, nil
 }

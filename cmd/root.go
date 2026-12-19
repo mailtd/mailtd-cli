@@ -18,7 +18,7 @@ import (
 	"golang.org/x/term"
 )
 
-var Version = "2.0.0-dev"
+var Version = "2.1.0-dev"
 
 const tokenPage = "https://mail.td/pro/tokens"
 
@@ -33,13 +33,13 @@ var rootCmd = &cobra.Command{
 	Short: "Mail.td — personal mailboxes and email testing",
 	Long: `Mail.td receives email for personal mailboxes and private testing.
 
-Get started with a personal mailbox
-  1. Create a personal API token at ` + tokenPage + `.
-  2. Set MAILTD_TOKEN in your shell or see 'mailtd auth login --help'.
-  3. Run 'mailtd quick' and save the generated password.
-  4. Send a message to the address from another email account.
-  5. Run 'mailtd inbox' to open it.
+Get started without an API token
+  1. Run 'mailtd quick' and save the address and password.
+  2. Send a message to that address from another email account.
+  3. Run 'mailtd inbox' to open it.
 
+For managed mailboxes, create a personal API token at ` + tokenPage + `
+and set MAILTD_TOKEN or see 'mailtd auth login --help'.
 For private testing on a hosted domain, see 'mailtd ca --help'.`,
 	Version:           Version,
 	SilenceUsage:      true,
@@ -316,17 +316,10 @@ func optionalAPIToken() string {
 	return cfg.ProToken
 }
 
-// resolveCreateAuth determines which token to use for account creation.
-// Priority: --token/MAILTD_TOKEN > cfg.ProToken.
-// Returns (token, error).
-func resolveCreateAuth() (string, error) {
-	if tok := optionalAPIToken(); tok != "" {
-		return tok, nil
-	}
-	return "", fmt.Errorf("no API token configured — create one at %s and set MAILTD_TOKEN or see 'mailtd auth login --help'", tokenPage)
-}
-
+// Snapshot both the API origin and credential before any MCP network or CPU work.
 func newProClient() *client.Client {
+	cfgMu.RLock()
+	defer cfgMu.RUnlock()
 	return mailboxClient(optionalAPIToken())
 }
 

@@ -133,6 +133,8 @@ func (c *Client) ListAccountMessages(ctx context.Context, id string, page int) (
 	return c.JSON(ctx, "GET", path, nil)
 }
 
+const DefaultAccountWait = 30 * time.Second
+
 type AccountWaitOptions struct {
 	Subject, Sender string
 	Timeout         time.Duration
@@ -141,7 +143,7 @@ type AccountWaitOptions struct {
 // Personal waits include existing messages. Saved mailbox waits only report new arrivals.
 func (c *Client) WaitForAccountEmail(ctx context.Context, id string, opts AccountWaitOptions) (json.RawMessage, error) {
 	if opts.Timeout == 0 {
-		opts.Timeout = 30 * time.Second
+		opts.Timeout = DefaultAccountWait
 	}
 	wait, cancel := context.WithTimeout(ctx, opts.Timeout)
 	defer cancel()

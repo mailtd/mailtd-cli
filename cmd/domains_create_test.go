@@ -105,7 +105,7 @@ func TestMCPClientHelpersRaceSafe(t *testing.T) {
 		}()
 		go func() {
 			defer wg.Done()
-			_, _ = mcpCreateClient()
+			_ = newProClient()
 		}()
 		go func() {
 			defer wg.Done()

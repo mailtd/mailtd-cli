@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -75,8 +78,9 @@ func TestMCPRejectsUnsafeCalls(t *testing.T) {
 		"catchall_stats":                   {`{"workspace":"wrong"}`, `{"days":31}`},
 		"delete_message":                   {`{}`, `{"id":" "}`, `{"id":".."}`, `{"message_id":"m"}`, `{"account_id":"a","id":"m"}`, `{"account_id":"a","message_id":"m","id":"m"}`},
 		"read_message":                     {`{"account_id":"a"}`},
-		"wait_for_email":                   {`{"subject":"new"}`, `{"account_id":"a","timeout_seconds":0}`},
+		"wait_for_email":                   {`{"subject":"new"}`, `{"timeout_seconds":0}`, `{"account_id":"a","timeout_seconds":0}`},
 		"delete_mailbox":                   {`{"account_id":".."}`, `{"account_id":"a","workspace":"catchall"}`},
+		"list_mailboxes":                   {`{"q":"demo","cursor":"abc"}`},
 		"create_mailbox":                   {`{"address":"user@example.test"}`},
 	} {
 		for _, args := range cases {
@@ -176,6 +180,8 @@ func TestMCPDispatch(t *testing.T) {
 		{"list_domains", `{}`, "GET /system-domains", `"test.mail"`},
 		{"create_mailbox", `{"address":"qa@test.mail","password":"secret"}`, "POST /accounts", `"id": "m"`},
 		{"list_mailboxes", `{}`, "GET /user/accounts", `"accounts"`},
+		{"list_mailboxes", `{"q":"test+1@example.org"}`, "GET /user/accounts?q=test%2B1%40example.org", `"accounts"`},
+		{"list_mailboxes", `{"cursor":"2026-01-01T00:00:00+08:00|abc"}`, "GET /user/accounts?cursor=2026-01-01T00%3A00%3A00%2B08%3A00%7Cabc", `"accounts"`},
 		{"list_messages", `{"account_id":"a","page":2}`, "GET /accounts/a/messages?page=2", `"messages"`},
 		{"read_message", message, "GET /accounts/a/messages/m", `"id": "m"`},
 		{"wait_for_email", `{"account_id":"a","timeout_seconds":1,"from":"A@B","subject":"SIGN"}`, "GET /accounts/a/messages?page=1", `"found": true`},
@@ -287,6 +293,10 @@ func TestMCPPublicDomainsAndSavedMailboxes(t *testing.T) {
 		case "GET /api/domains":
 			data = `{"domains":[{"domain":"test.mail"}]}`
 		case "POST /api/accounts":
+			body, _ := io.ReadAll(r.Body)
+			if r.Header.Get("Authorization") != "Bearer td_owner" || strings.Contains(string(body), `"pow"`) {
+				t.Error("saved personal token must skip proof of work")
+			}
 			data = `{"address":"new@test.mail","id":"new","token":"new_token"}`
 		case "GET /api/accounts/local/messages/m":
 			if r.Header.Get("Authorization") != "Bearer mailbox" {
@@ -312,5 +322,78 @@ func TestMCPPublicDomainsAndSavedMailboxes(t *testing.T) {
 	mcpCall(t, cs, "read_message", `{"id":"m"}`, false)
 	if saved := config.Load(); saved.ActiveMailbox != "saved@example.test" || saved.Mailboxes["new@test.mail"] == nil {
 		t.Error("saved mailbox state mismatch")
+	}
+}
+
+func TestMCPSavedMailboxWithoutPersonalToken(t *testing.T) {
+	for _, key := range []string{"HOME", "XDG_CONFIG_HOME", "AppData"} {
+		t.Setenv(key, t.TempDir())
+	}
+	cs := mcpSession(t, func(r *http.Request) (*http.Response, error) {
+		var data string
+		auth := r.Header.Get("Authorization")
+		if strings.HasPrefix(r.URL.Path, "/api/accounts/guest/") && auth != "Bearer guest-session" {
+			t.Error("did not use saved mailbox credential")
+		}
+		switch r.Method + " " + r.URL.Path {
+		case "GET /api/domains":
+			if auth != "" {
+				t.Error("unexpected token on anonymous request")
+			}
+			data = `{"domains":[{"domain":"example.org","default":true}]}`
+		case "POST /api/accounts":
+			var body struct {
+				Address string
+				Key     string          `json:"auth_key"`
+				Proof   json.RawMessage `json:"pow"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || auth != "" || len(body.Proof) == 0 || !strings.HasSuffix(body.Address, "@example.org") || len(body.Key) != 64 {
+				t.Error("invalid guest creation")
+			}
+			data = `{"id":"guest","token":"guest-session","address":"` + body.Address + `"}`
+		case "GET /api/accounts/guest/messages":
+			data = `{"messages":[{"id":"m","created_at":"2026-04-01T00:00:00Z"}]}`
+		case "GET /api/accounts/guest/messages/m":
+			data = `{"id":"m","subject":"Welcome"}`
+		default:
+			t.Errorf("unexpected request %s", r.URL)
+			return nil, io.ErrUnexpectedEOF
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(data))}, nil
+	})
+	flagToken = ""
+	var result createdMailbox
+	if err := json.Unmarshal([]byte(mcpCall(t, cs, "quick_account", "{}", false)), &result); err != nil || result.Password == "" || result.SaveError != "" || config.Load().ActiveToken() != "guest-session" {
+		t.Fatalf("guest mailbox not saved: %v", err)
+	}
+	for _, pattern := range []string{`^[a-zA-Z0-9]{6}$`, `[A-Z]`, `[a-z]`, `[0-9]`} {
+		if !regexp.MustCompile(pattern).MatchString(result.Password) {
+			t.Fatalf("quick password does not match %s", pattern)
+		}
+	}
+	if !strings.Contains(mcpCall(t, cs, "inbox", "{}", false), `"id": "m"`) ||
+		!strings.Contains(mcpCall(t, cs, "read_message", `{"id":"m"}`, false), "Welcome") {
+		t.Error("could not read saved mailbox")
+	}
+	if !strings.Contains(mcpCall(t, cs, "wait_for_email", `{"timeout_seconds":0.03}`, false), `"found": false`) {
+		t.Error("existing message was reported as new")
+	}
+	mcpCall(t, cs, "create_mailbox", `{"address":"a@example.org","password":"a"}`, true)
+	mcpCall(t, cs, "list_mailboxes", "{}", true)
+	// Force a filesystem failure after successful creation without changing file permissions.
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(filepath.Join(dir, "mailtd"), filepath.Join(dir, "backup")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "mailtd"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var unsaved createdMailbox
+	if err := json.Unmarshal([]byte(mcpCall(t, cs, "create_account", `{"address":"other"}`, false)), &unsaved); err != nil ||
+		unsaved.Address != "other@example.org" || unsaved.Password == "" || unsaved.SaveError == "" || cfg.ActiveMailbox != result.Address {
+		t.Error("failed save must return recovery credentials without switching mailboxes")
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"time"
 
 	"github.com/mailtd/mailtd-cli/internal/client"
@@ -18,6 +19,10 @@ func registerPersonalTools(s *mcp.Server) {
 	type createInput struct {
 		Address  string `json:"address" jsonschema:"Full mailbox address on a system domain from list_domains."`
 		Password string `json:"password"`
+	}
+	type listInput struct {
+		Cursor string `json:"cursor,omitempty" jsonschema:"Pass next_cursor from a previous page. Omit when searching."`
+		Query  string `json:"q,omitempty" jsonschema:"Search by email address instead of paging."`
 	}
 	type accountInput struct {
 		AccountID string `json:"account_id"`
@@ -50,8 +55,17 @@ func registerPersonalTools(s *mcp.Server) {
 	addAPITool(s, "create_mailbox", "Create a personal mailbox with an address and password.", func(ctx context.Context, c mcpAPI, in createInput) (any, error) {
 		return c.CreateAccount(ctx, in.Address, in.Password)
 	})
-	addAPITool(s, "list_mailboxes", "List personal mailboxes owned by the authenticated user.", func(ctx context.Context, c mcpAPI, _ emptyInput) (any, error) {
-		return c.JSON(ctx, "GET", "/user/accounts", nil)
+	addAPITool(s, "list_mailboxes", "List or search owned mailboxes, up to 30 per call. Use list_accounts for locally saved mailboxes.", func(ctx context.Context, c mcpAPI, in listInput) (any, error) {
+		if in.Cursor != "" && in.Query != "" {
+			return nil, fmt.Errorf("supply either cursor or q, not both")
+		}
+		path := "/user/accounts"
+		if in.Cursor != "" {
+			path += "?cursor=" + url.QueryEscape(in.Cursor)
+		} else if in.Query != "" {
+			path += "?q=" + url.QueryEscape(in.Query)
+		}
+		return c.JSON(ctx, "GET", path, nil)
 	})
 	addAPITool(s, "list_messages", "List messages in a personal mailbox.", func(ctx context.Context, c mcpAPI, in pageInput) (any, error) {
 		return c.ListAccountMessages(ctx, in.AccountID, in.Page)
@@ -59,13 +73,23 @@ func registerPersonalTools(s *mcp.Server) {
 	addAPITool(s, "read_message", "Read one message by account_id and message_id, or use id alone for the active mailbox.", func(ctx context.Context, c mcpAPI, in messageInput) (any, error) {
 		return c.GetAccountMessage(ctx, in.AccountID, in.MessageID)
 	})
-	addAPITool(s, "wait_for_email", "Wait for a matching message by account_id. With no arguments, wait for the next delivery to the active mailbox.", func(ctx context.Context, c mcpAPI, in waitInput) (any, error) {
-		opts := client.AccountWaitOptions{Subject: in.Subject, Sender: in.From}
+	addMCPTool(s, "wait_for_email", "With account_id, find a matching message including existing mail. Otherwise wait for a new delivery to the active mailbox. Default timeout is 30 seconds.", func(ctx context.Context, args map[string]any, in waitInput) (any, error) {
+		opts := client.AccountWaitOptions{Subject: in.Subject, Sender: in.From, Timeout: client.DefaultAccountWait}
 		if in.Timeout != nil {
 			opts.Timeout = time.Duration(*in.Timeout * float64(time.Second))
 			if opts.Timeout <= 0 {
 				return nil, fmt.Errorf("invalid timeout_seconds")
 			}
+		}
+		if in.AccountID == "" {
+			if in.Subject != "" || in.From != "" {
+				return nil, fmt.Errorf("subject and from require account_id")
+			}
+			return legacyWait(ctx, opts.Timeout)
+		}
+		c, err := mcpAPIFor("wait_for_email", args)
+		if err != nil {
+			return nil, err
 		}
 		msg, err := c.WaitForAccountEmail(ctx, in.AccountID, opts)
 		return map[string]any{"found": msg != nil, "message": msg}, err

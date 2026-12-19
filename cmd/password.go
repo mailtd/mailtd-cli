@@ -1,13 +1,38 @@
 package cmd
 
 import (
+	"crypto/rand"
 	"fmt"
 	"io"
+	"math/big"
 	"os"
 	"strings"
 
 	"golang.org/x/term"
 )
+
+func quickPassword() (string, error) {
+	const upper = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
+	const lower = "abcdefghijklmnopqrstuvwxyz"
+	const digits = "0123456789"
+	const alphabet = upper + lower + digits
+	limit := big.NewInt(int64(len(alphabet)))
+	var buf [6]byte
+	// Reject incomplete mixes so every valid password is equally likely.
+	for {
+		for i := range buf {
+			n, err := rand.Int(rand.Reader, limit)
+			if err != nil {
+				return "", fmt.Errorf("generate quick password: %w", err)
+			}
+			buf[i] = alphabet[n.Int64()]
+		}
+		password := string(buf[:])
+		if strings.ContainsAny(password, upper) && strings.ContainsAny(password, lower) && strings.ContainsAny(password, digits) {
+			return password, nil
+		}
+	}
+}
 
 func readPassword(positional string, fromStdin bool, prompt string) (string, error) {
 	if positional != "" {

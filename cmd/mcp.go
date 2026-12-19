@@ -19,7 +19,8 @@ func init() {
 		Use:   "mcp",
 		Short: "Run as an MCP server over standard input and output",
 		Long: `Configure your MCP host to launch mailtd with the single argument mcp.
-Pass MAILTD_TOKEN through the host's secret settings. The server waits for
+Use quick_account without an API token. For managed mailboxes and email
+testing, set MAILTD_TOKEN in the host's secret settings. The server waits for
 MCP requests on stdin. It does not display an interactive command prompt.
 Ask your host to list the available tools, then try list_domains.`,
 		Example: "  mailtd mcp",
@@ -154,20 +155,12 @@ func addAPITool[In any](s *mcp.Server, name, description string, run func(contex
 	addMCPTool(s, name, description, func(ctx context.Context, args map[string]any, in In) (any, error) {
 		// Legacy variants are selected only by their complete argument set.
 		// A partial v2 message reference must never target the active mailbox.
-		switch name {
-		case "read_message", "delete_message":
+		if name == "read_message" || name == "delete_message" {
 			if id, ok := args["id"].(string); ok && len(args) == 1 {
 				return legacyMessage(ctx, id, name == "delete_message")
 			}
 			if args["id"] != nil || args["account_id"] == nil || args["message_id"] == nil {
 				return nil, fmt.Errorf("supply account_id and message_id together, or id alone")
-			}
-		case "wait_for_email":
-			if len(args) == 0 {
-				return legacyWait(ctx)
-			}
-			if args["account_id"] == nil {
-				return nil, fmt.Errorf("wait options require account_id")
 			}
 		}
 		api, err := mcpAPIFor(name, args)

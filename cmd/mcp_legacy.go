@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/url"
+	"time"
 
 	"github.com/mailtd/mailtd-cli/internal/client"
 	"github.com/mailtd/mailtd-cli/internal/config"
@@ -34,21 +35,24 @@ func legacyMessage(ctx context.Context, id string, remove bool) (any, error) {
 	return target.client.JSON(ctx, "GET", path, nil)
 }
 
-func legacyWait(ctx context.Context) (any, error) {
+func legacyWait(ctx context.Context, timeout time.Duration) (any, error) {
 	target, err := mcpPollerTarget()
 	if err != nil {
 		return nil, err
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	messages, errs := startPoller(ctx, target)
+	messages, errs := startPoller(wait, target)
 	select {
 	case msg := <-messages:
 		return msg, nil
 	case err := <-errs:
 		return nil, err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+	case <-wait.Done():
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return map[string]any{"found": false, "message": nil}, nil
 	}
 }
 
@@ -58,18 +62,6 @@ func mcpOptionalClient() *client.Client {
 	cfgMu.RLock()
 	defer cfgMu.RUnlock()
 	return newAPIClient(optionalAPIToken())
-}
-
-// mcpCreateClient resolves account-creation auth and constructs a Client
-// atomically under cfgMu read lock so cfg.API is never read unlocked.
-func mcpCreateClient() (*client.Client, error) {
-	cfgMu.RLock()
-	defer cfgMu.RUnlock()
-	token, err := resolveCreateAuth()
-	if err != nil {
-		return nil, err
-	}
-	return mailboxClient(token), nil
 }
 
 func registerLegacyTools(s *mcp.Server) {
@@ -83,19 +75,11 @@ func registerLegacyTools(s *mcp.Server) {
 	type inboxInput struct {
 		Page int `json:"page,omitempty"`
 	}
-	addMCPTool(s, "create_account", "Create and activate a saved mailbox using a username or full email address.", func(ctx context.Context, _ map[string]any, in credInput) (any, error) {
-		c, err := mcpCreateClient()
-		if err != nil {
-			return nil, err
-		}
-		return createSavedMailbox(ctx, c, in.Address, in.Password)
+	addMCPTool(s, "create_account", "Create and select a saved mailbox by username or full address. No API token required for system domains. Check save_error before using the active mailbox.", func(ctx context.Context, _ map[string]any, in credInput) (any, error) {
+		return createSavedMailbox(ctx, in.Address, in.Password)
 	})
-	addMCPTool(s, "quick_account", "Create and activate a random saved mailbox. Returns address and password.", func(ctx context.Context, _ map[string]any, _ emptyInput) (any, error) {
-		c, err := mcpCreateClient()
-		if err != nil {
-			return nil, err
-		}
-		return createSavedMailbox(ctx, c, "", "")
+	addMCPTool(s, "quick_account", "Create and select a random mailbox without requiring an API token. Save the returned password. If save_error is present the mailbox exists but is not active.", func(ctx context.Context, _ map[string]any, _ emptyInput) (any, error) {
+		return createSavedMailbox(ctx, "", "")
 	})
 	addMCPTool(s, "whoami", "Show current mailbox address, quota and usage.", func(ctx context.Context, _ map[string]any, _ emptyInput) (any, error) {
 		target, err := mcpPollerTarget()

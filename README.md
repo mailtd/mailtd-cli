@@ -17,7 +17,7 @@ One Go executable for personal mailboxes, private email testing and MCP over std
 
 For the published CLI on macOS or Linux with Homebrew, run `brew install mailtd/tap/mailtd`. For a prebuilt binary, download the archive for your OS and CPU from [GitHub Releases](https://github.com/mailtd/mailtd-cli/releases), extract it and put `mailtd` (`mailtd.exe` on Windows) on your `PATH`.
 
-Run `mailtd --version` and `mailtd --help`. This README describes the source in this checkout. Published builds may have fewer commands. To run this exact version, use Go 1.25 or newer in the directory containing this README and `go.mod`.
+These examples target the Go CLI v2. Check `mailtd --version` and `mailtd quick --help`. If the help does not mention proof of work, the installed binary may still require a token. Check `command -v mailtd` or `where.exe mailtd` on Windows. To run this exact version, use Go 1.25 or newer in the directory containing this README and `go.mod`.
 
 ```bash
 go build -o mailtd .
@@ -30,20 +30,25 @@ On Windows, build with `go build -o mailtd.exe .` and run `.\mailtd.exe --help` 
 
 ## Receive your first email
 
-1. Sign in to [API Tokens](https://mail.td/pro/tokens), select your personal workspace and create a personal API token (`personal_full`). Copy the `td_` value and keep it private.
-2. In Bash, paste the token at the hidden prompt. This sets it for the current shell without putting the value in shell history.
+You can use a system domain without signing in. When there is no API token in the environment, command options or saved login, the CLI solves a proof of work locally. With a personal token it uses your account instead. An invalid token stops creation.
+
+1. Run `mailtd quick` once. It creates and selects a mailbox with a six-character password containing uppercase letters, lowercase letters and digits. Save the password now. The CLI stores the mailbox token locally and cannot show the password again. Keep the output private, especially when using `--json`.
+2. Send an email to the printed address from your usual mail app. Mail.td receives mail only.
+3. Run `mailtd inbox`. Select the message with the arrow keys and press Enter to read it. If the list is empty, allow time for delivery and open it again.
+
+To watch arrivals, start `mailtd watch` **before** sending another email. Press `q` in the list to quit. To reuse the same mailbox later, check `mailtd whoami` or run `mailtd accounts switch`. Running `quick` again creates a different mailbox.
+
+For a custom username, run `mailtd create alice`. Omit the password to generate one, or use `--password-stdin`. If creation succeeds but saving the local config fails, the CLI prints the credentials and exits with code 1. Save them immediately. The previous selection remains active. Running the command again may create another mailbox.
+
+## Connect your account
+
+For managed mailboxes, verified custom domains or Email Testing, sign in to [API Tokens](https://mail.td/pro/tokens) and create a personal API token (`personal_full`). Enter it at the hidden Bash prompt.
 
 ```bash
-read -r -s -p "Mail.td API token: " MAILTD_TOKEN
+read -r -s -p "Mail.td API token: " MAILTD_TOKEN </dev/tty
 echo
 export MAILTD_TOKEN
 ```
-
-3. Run `mailtd quick` once. It creates and selects a password-protected mailbox. Save the password now. The CLI stores the mailbox token locally and cannot show the password again. Keep the output private, especially when using `--json`.
-4. Send an email to the printed address from your usual mail app. Mail.td receives mail only.
-5. Run `mailtd inbox`. Select the message with the arrow keys and press Enter to read it. If the list is empty, allow time for delivery and open it again.
-
-To watch arrivals, start `mailtd watch` **before** sending another email. Press `q` in the list to quit. To reuse the same mailbox later, check `mailtd whoami` or run `mailtd accounts switch`. Running `quick` again creates a different mailbox.
 
 ## Find help
 
@@ -68,7 +73,7 @@ Run `mailtd ca domains list` and copy an active hosted domain. Send a message to
 
 ## Personal mailbox domains
 
-`mailtd domains`, MCP `list_domains` and `list_available_domains` list all system domains allowed by the server. Active Pro users also see their own verified custom domains. The CLI reads the authenticated user profile and the personal domain list using the same credential. The result excludes DNS verification secrets. Use `mailtd domains --json | jq -r '.domains[].domain'` for just the names. Use `mailtd ca domains list` for Email Testing.
+`mailtd domains` and MCP `list_domains` list all system domains allowed by the server. Active Pro users also see their own verified custom domains. The CLI reads the authenticated user profile and the personal domain list using the same credential. The result excludes DNS verification secrets. Use `mailtd domains --json | jq -r '.domains[].domain'` for just the names. Use `mailtd ca domains list` for Email Testing.
 
 ## Saved mailboxes
 
@@ -121,7 +126,7 @@ Run this Bash example in a test workspace with a write-capable token and an acti
 
 - `--json` writes results to stdout and errors to stderr. `ca read --raw` writes the original bytes. With `--json` it returns a `base64` field.
 - Exit `0` means the request succeeded, `1` indicates an API or runtime failure and `2` indicates incorrect usage or an invalid base URL. Check `.found` for `mailtd wait` and `.msgs` for `mailtd ca wait` when testing delivery.
-- API v2 HTTP 429 and 503 are retried only for read-only requests. Commands that modify data, including `ca read --delete`, make one attempt.
+- API v2 HTTP 429 and 503 are retried only for read-only requests. Writes are never retried on network or HTTP errors. Only an explicit proof challenge permits a new creation attempt at a higher difficulty, up to three times.
 
 ### Deletion safeguards
 
@@ -153,7 +158,16 @@ mailtd ca inbound list
 
 ## MCP workspace and tools
 
-The server exposes 34 API tools and eight additional tools for saved mailboxes. Use `list_domains` or `list_available_domains` for the same domain list. The saved-mailbox tools also include `create_account`, `quick_account`, `whoami`, `inbox`, `delete_account`, `list_accounts` and `switch_account`.
+Run `list_domains` to discover available domains. Use `tools/list` to see the schemas for the installed version.
+
+| Task | Saved mailbox | Managed mailbox (personal token) |
+| --- | --- | --- |
+| Create | `quick_account` or `create_account` with a username or full address | `create_mailbox` with address and password |
+| List | `list_accounts` shows local addresses. Select one with `switch_account`. | `list_mailboxes` returns up to 30 accounts. Pass the previous `next_cursor` as `cursor`, or search by address with `q`. Search has no pagination. |
+| Read | `inbox`, then `read_message` with `id` | `list_messages` with `account_id`, then `read_message` with `account_id` and `message_id` |
+| Wait | `wait_for_email` watches for new deliveries on the active mailbox. Check `inbox` for earlier messages. | `wait_for_email` with `account_id` includes existing mail on the first page. Filters `subject` and `from` are optional. |
+
+Both waits default to 30 seconds. Set `timeout_seconds` to change the duration. A timeout returns `{"found":false,"message":null}`. A new saved-mailbox delivery returns the message directly. If a creation result includes `save_error`, keep the returned credentials and stop. The new mailbox exists but is not active.
 
 `list_webhooks` defaults to `workspace: "personal"`. All `catchall_*` tools default to `workspace: "catchall"`. Set this argument to select the other configured credential per call. For team access configure a token bound to that team.
 
@@ -167,22 +181,45 @@ Rule operations use an exact domain. Supply `rule_id` for an existing rule and t
 
 ## MCP Server Setup
 
-Start your host with the Go `mailtd` executable on its PATH. If the host starts outside your shell, use the absolute executable path. Provide `MAILTD_TOKEN` through the host environment or secret manager. Do not commit tokens to a project file.
+Set the host command to `mailtd` and its only argument to `mcp`. If your desktop app cannot find it, use the absolute path from `command -v mailtd` or `where.exe mailtd`. Restart the host after editing its config.
 
-### Claude Desktop and Cursor
+### No API token
 
-Use `claude_desktop_config.json` or `.cursor/mcp.json`.
+For Claude Desktop (`claude_desktop_config.json`) or Cursor (`.cursor/mcp.json`), use the following configuration. For VS Code (`.vscode/mcp.json`), change the top-level key to `servers` and set `"type": "stdio"` in the `mailtd` object.
+
+```json
+{
+  "mcpServers": {
+    "mailtd": { "command": "mailtd", "args": ["mcp"] }
+  }
+}
+```
+
+For Claude Code, run `claude mcp add mailtd -- mailtd mcp`. Omit any saved personal login or inherited `MAILTD_TOKEN` to test guest creation. Ask the agent to run `quick_account` once, then `whoami`. Keep the generated password private.
+
+### With a personal API token
+
+Use the host's secret settings when available. In a private Claude Desktop or Cursor config, replace the placeholder below. Never commit credentials or paste them into a chat prompt.
 
 ```json
 {
   "mcpServers": {
     "mailtd": {
       "command": "mailtd",
-      "args": ["mcp"]
+      "args": ["mcp"],
+      "env": { "MAILTD_TOKEN": "td_YOUR_API_TOKEN" }
     }
   }
 }
 ```
+
+For Claude Code, [set the token in Bash](#connect-your-account) first, then register it locally.
+
+```bash
+claude mcp add mailtd -e MAILTD_TOKEN="${MAILTD_TOKEN:?Set MAILTD_TOKEN first}" -- mailtd mcp
+```
+
+Ask the agent to run `list_mailboxes` to verify personal access. Listing system domains alone does not verify authentication.
 
 ### VS Code
 
