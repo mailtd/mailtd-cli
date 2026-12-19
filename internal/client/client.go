@@ -1,218 +1,50 @@
+// Package client shares the HTTP transport and API operations used by CLI and MCP.
 package client
 
 import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"time"
 )
 
-var ErrTimeout = errors.New("request timed out")
-
-// APIError carries the HTTP status code and server error code so callers can
-// distinguish fatal errors (auth, not-found) from transient ones (5xx, timeout).
 type APIError struct {
-	Status  int    // HTTP status code
-	Code    string // server error code, e.g. "invalid_token"
-	Message string // human-readable detail (may be empty)
+	Status    int             `json:"status"`
+	Code      string          `json:"error"`
+	Message   string          `json:"message"`
+	RequestID string          `json:"request_id,omitempty"`
+	Details   json.RawMessage `json:"details,omitempty"`
 }
 
 func (e *APIError) Error() string {
+	text := fmt.Sprintf("HTTP %d: %s", e.Status, e.Code)
 	if e.Message != "" {
-		return fmt.Sprintf("%s: %s", e.Code, e.Message)
+		text += ": " + e.Message
 	}
-	if e.Code != "" {
-		return e.Code
+	if e.RequestID != "" {
+		text += " (request_id=" + e.RequestID + ")"
 	}
-	return fmt.Sprintf("server returned %d", e.Status)
+	return text
 }
 
-// IsFatal returns true for errors that will never succeed on retry:
-// authentication failures, missing resources, and client errors (4xx excl. 429).
 func (e *APIError) IsFatal() bool {
-	switch e.Status {
-	case 401, 403, 404, 422:
-		return true
-	}
 	return e.Status >= 400 && e.Status < 500 && e.Status != 429
 }
 
-const maxRetries = 3
-
 type Client struct {
-	Base  string
-	Token string
-	HTTP  *http.Client
+	base, token string
+	TenantID    int64
 }
 
-func New(base, token string) *Client {
-	return &Client{
-		Base:  base,
-		Token: token,
-		HTTP:  &http.Client{Timeout: 30 * time.Second},
-	}
-}
+func New(base, token string) *Client { return &Client{base: base, token: token} }
 
-func (c *Client) do(method, path string, body any) ([]byte, int, error) {
-	var bodyBytes []byte
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
-		}
-		bodyBytes = b
-	}
+func DomainPath(domain string) string { return "/domains/" + url.PathEscape(domain) }
 
-	for attempt := 0; ; attempt++ {
-		var r io.Reader
-		if bodyBytes != nil {
-			r = bytes.NewReader(bodyBytes)
-		}
-
-		req, err := http.NewRequest(method, c.Base+path, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		if bodyBytes != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if c.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.Token)
-		}
-
-		resp, err := c.HTTP.Do(req)
-		if err != nil {
-			if isTimeout(err) {
-				return nil, 0, fmt.Errorf("%w: %v", ErrTimeout, err)
-			}
-			return nil, 0, err
-		}
-
-		data, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, resp.StatusCode, err
-		}
-
-		if resp.StatusCode == 429 && attempt < maxRetries {
-			wait := time.Duration(1<<uint(attempt)) * time.Second // 1s, 2s, 4s
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if seconds, err := strconv.Atoi(ra); err == nil {
-					wait = time.Duration(seconds) * time.Second
-				} else if t, err := http.ParseTime(ra); err == nil {
-					if d := time.Until(t); d > 0 {
-						wait = d
-					}
-				}
-			}
-			time.Sleep(wait)
-			continue
-		}
-
-		return data, resp.StatusCode, nil
-	}
-}
-
-func (c *Client) Get(path string) ([]byte, error) {
-	data, code, err := c.do("GET", path, nil)
-	if err != nil {
-		return nil, err
-	}
-	if code >= 400 {
-		return nil, parseError(data, code)
-	}
-	return data, nil
-}
-
-func (c *Client) Post(path string, body any) ([]byte, error) {
-	data, code, err := c.do("POST", path, body)
-	if err != nil {
-		return nil, err
-	}
-	if code >= 400 {
-		return nil, parseError(data, code)
-	}
-	return data, nil
-}
-
-func (c *Client) Put(path string, body any) ([]byte, error) {
-	data, code, err := c.do("PUT", path, body)
-	if err != nil {
-		return nil, err
-	}
-	if code >= 400 {
-		return nil, parseError(data, code)
-	}
-	return data, nil
-}
-
-func (c *Client) Delete(path string) error {
-	data, code, err := c.do("DELETE", path, nil)
-	if err != nil {
-		return err
-	}
-	if code >= 400 {
-		return parseError(data, code)
-	}
-	return nil
-}
-
-func (c *Client) GetRaw(path string) ([]byte, string, error) {
-	for attempt := 0; ; attempt++ {
-		req, err := http.NewRequest("GET", c.Base+path, nil)
-		if err != nil {
-			return nil, "", err
-		}
-		if c.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.Token)
-		}
-		resp, err := c.HTTP.Do(req)
-		if err != nil {
-			if isTimeout(err) {
-				return nil, "", fmt.Errorf("%w: %v", ErrTimeout, err)
-			}
-			return nil, "", err
-		}
-		data, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, "", err
-		}
-
-		if resp.StatusCode == 429 && attempt < maxRetries {
-			wait := time.Duration(1<<uint(attempt)) * time.Second
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if seconds, err := strconv.Atoi(ra); err == nil {
-					wait = time.Duration(seconds) * time.Second
-				} else if t, err := http.ParseTime(ra); err == nil {
-					if d := time.Until(t); d > 0 {
-						wait = d
-					}
-				}
-			}
-			time.Sleep(wait)
-			continue
-		}
-
-		if resp.StatusCode >= 400 {
-			return nil, "", parseError(data, resp.StatusCode)
-		}
-		ct := resp.Header.Get("Content-Type")
-		return data, ct, nil
-	}
-}
-
-// ---------------------------------------------------------------------------
-// Context-aware variants (used by long-lived pollers that must respect cancel)
-// ---------------------------------------------------------------------------
-
-// sleepContext blocks for d or until ctx is cancelled.
 func sleepContext(ctx context.Context, d time.Duration) error {
 	t := time.NewTimer(d)
 	defer t.Stop()
@@ -224,111 +56,109 @@ func sleepContext(ctx context.Context, d time.Duration) error {
 	}
 }
 
-func (c *Client) doCtx(ctx context.Context, method, path string, body any) ([]byte, int, error) {
-	var bodyBytes []byte
-	if body != nil {
-		b, err := json.Marshal(body)
-		if err != nil {
-			return nil, 0, err
+// Honor a server's longer delay by returning the error to the caller.
+func retryDelay(h http.Header, attempt int) time.Duration {
+	v := h.Get("Retry-After")
+	if v == "" {
+		v = h.Get("RateLimit-Reset")
+		if n, err := strconv.ParseInt(v, 10, 32); err == nil && n >= 1_000_000_000 {
+			return max(0, time.Until(time.Unix(n, 0)))
 		}
-		bodyBytes = b
 	}
-
-	for attempt := 0; ; attempt++ {
-		var r io.Reader
-		if bodyBytes != nil {
-			r = bytes.NewReader(bodyBytes)
-		}
-
-		req, err := http.NewRequestWithContext(ctx, method, c.Base+path, r)
-		if err != nil {
-			return nil, 0, err
-		}
-		if bodyBytes != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if c.Token != "" {
-			req.Header.Set("Authorization", "Bearer "+c.Token)
-		}
-
-		resp, err := c.HTTP.Do(req)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil, 0, ctx.Err()
-			}
-			if isTimeout(err) {
-				return nil, 0, fmt.Errorf("%w: %v", ErrTimeout, err)
-			}
-			return nil, 0, err
-		}
-
-		data, err := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if err != nil {
-			return nil, resp.StatusCode, err
-		}
-
-		if resp.StatusCode == 429 && attempt < maxRetries {
-			wait := time.Duration(1<<uint(attempt)) * time.Second
-			if ra := resp.Header.Get("Retry-After"); ra != "" {
-				if seconds, err := strconv.Atoi(ra); err == nil {
-					wait = time.Duration(seconds) * time.Second
-				} else if t, err := http.ParseTime(ra); err == nil {
-					if d := time.Until(t); d > 0 {
-						wait = d
-					}
-				}
-			}
-			if err := sleepContext(ctx, wait); err != nil {
-				return nil, 0, err
-			}
-			continue
-		}
-
-		return data, resp.StatusCode, nil
+	if n, err := strconv.ParseUint(v, 10, 32); err == nil {
+		return time.Duration(n) * time.Second
 	}
+	if t, err := http.ParseTime(v); err == nil {
+		return max(0, time.Until(t))
+	}
+	return time.Second << attempt
 }
 
-// GetContext is like Get but respects context cancellation.
-func (c *Client) GetContext(ctx context.Context, path string) ([]byte, error) {
-	data, code, err := c.doCtx(ctx, "GET", path, nil)
+func (c *Client) JSON(ctx context.Context, method, path string, body any) (json.RawMessage, error) {
+	data, err := c.Request(ctx, method, path, body)
 	if err != nil {
 		return nil, err
 	}
-	if code >= 400 {
-		return nil, parseError(data, code)
+	if len(data) == 0 {
+		return nil, nil
+	}
+	if !json.Valid(data) {
+		return nil, fmt.Errorf("expected JSON from %s %s", method, path)
 	}
 	return data, nil
 }
 
-// GetRawContext is like GetRaw but respects context cancellation.
-func (c *Client) GetRawContext(ctx context.Context, path string) ([]byte, string, error) {
-	data, code, err := c.doCtx(ctx, "GET", path, nil)
+// Request also serves binary attachments, original messages and plain-text views.
+func (c *Client) Request(ctx context.Context, method, path string, body any) ([]byte, error) {
+	data, _, err := c.request(ctx, method, path, body)
+	return data, err
+}
+
+func (c *Client) request(ctx context.Context, method, path string, body any) ([]byte, http.Header, error) {
+	var reader io.Reader
+	contentType := "application/json"
+	switch b := body.(type) {
+	case nil:
+	case []byte:
+		reader = bytes.NewReader(b)
+		contentType = "message/rfc822"
+	default:
+		data, err := json.Marshal(b)
+		if err != nil {
+			return nil, nil, err
+		}
+		reader = bytes.NewReader(data)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, reader)
 	if err != nil {
-		return nil, "", err
+		return nil, nil, err
 	}
-	if code >= 400 {
-		return nil, "", parseError(data, code)
+	if reader != nil {
+		req.Header.Set("Content-Type", contentType)
 	}
-	// We don't have the Content-Type header from doCtx; use Get for raw needs.
-	// For polling this is sufficient — callers needing Content-Type should use GetRaw.
-	return data, "", nil
-}
-
-func isTimeout(err error) bool {
-	var netErr net.Error
-	return errors.As(err, &netErr) && netErr.Timeout()
-}
-
-func parseError(data []byte, code int) *APIError {
-	var e struct {
-		Error   string `json:"error"`
-		Message string `json:"message"`
+	if c.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.token)
 	}
-	json.Unmarshal(data, &e)
-	return &APIError{
-		Status:  code,
-		Code:    e.Error,
-		Message: e.Message,
+	if c.TenantID != 0 {
+		req.Header.Set("X-Tenant-Id", strconv.FormatInt(c.TenantID, 10))
+	}
+	q := req.URL.Query()
+	httpClient := http.Client{Timeout: 30 * time.Second}
+	// Private inboxes can long-poll for up to 60 seconds.
+	if q.Has("wait") {
+		httpClient.Timeout = 70 * time.Second
+	}
+	// A private read with ?delete is a write. Never replay it.
+	canRetry := method == http.MethodGet && !q.Has("delete")
+	for attempt := 0; ; attempt++ {
+		resp, err := httpClient.Do(req)
+		if err != nil {
+			return nil, nil, err
+		}
+		data, err := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if err != nil {
+			return nil, nil, err
+		}
+		if resp.StatusCode >= 200 && resp.StatusCode < 300 {
+			return data, resp.Header, nil
+		}
+		if canRetry && attempt < 3 && (resp.StatusCode == 429 || resp.StatusCode == 503) {
+			if delay := retryDelay(resp.Header, attempt); delay <= 30*time.Second {
+				if err := sleepContext(ctx, delay); err != nil {
+					return nil, nil, err
+				}
+				continue
+			}
+		}
+		var api APIError
+		if err := json.Unmarshal(data, &api); err != nil || api.Code == "" {
+			api.Code = http.StatusText(resp.StatusCode)
+		}
+		api.Status = resp.StatusCode
+		if api.RequestID == "" {
+			api.RequestID = resp.Header.Get("X-Request-Id")
+		}
+		return nil, nil, &api
 	}
 }

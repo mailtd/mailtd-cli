@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -18,14 +19,14 @@ func init() {
 			if err != nil {
 				return err
 			}
-			c := newClient()
-			path := fmt.Sprintf("%s/messages/%s/attachments/%s", ap, args[0], args[1])
-			data, _, err := c.GetRaw(path)
+			c := activeMailboxClient()
+			path := fmt.Sprintf("%s/messages/%s/attachments/%s", ap, url.PathEscape(args[0]), url.PathEscape(args[1]))
+			data, err := c.Request(cmd.Context(), "GET", path, nil)
 			if err != nil {
 				return err
 			}
 			if output == "" {
-				output = fmt.Sprintf("attachment_%s_%s", shortID(args[0], 8), args[1])
+				output = fmt.Sprintf("attachment_%s_%s", shortID(url.PathEscape(args[0]), 8), url.PathEscape(args[1]))
 			}
 			if err := os.WriteFile(output, data, 0644); err != nil {
 				return err

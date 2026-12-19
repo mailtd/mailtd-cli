@@ -2,17 +2,17 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.mailtd/mailtd-cli",
   "title": "Mail.td",
-  "description": "Temporary email CLI and MCP server — password-protected disposable inboxes for AI agents.",
+  "description": "Mail.td CLI and MCP server — personal mailboxes and private email testing for AI agents.",
   "websiteUrl": "https://mail.td",
   "repository": {
     "url": "https://github.com/mailtd/mailtd-cli",
     "source": "github"
   },
-  "version": "1.4.0",
+  "version": "2.0.0",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/mailtd/mailtd-cli:1.4.0",
+      "identifier": "ghcr.io/mailtd/mailtd-cli:2.0.0",
       "transport": {
         "type": "stdio"
       },

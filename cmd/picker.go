@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -18,7 +19,7 @@ type emailItem struct {
 
 // pickEmail fetches inbox and lets the user arrow-key select a message.
 // Returns the selected email ID. If not interactive, returns an error.
-func pickEmail() (string, error) {
+func pickEmail(ctx context.Context) (string, error) {
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return "", fmt.Errorf("message ID required")
 	}
@@ -27,8 +28,8 @@ func pickEmail() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	c := newClient()
-	data, err := c.Get(ap + "/messages?page=1")
+	c := activeMailboxClient()
+	data, err := c.Request(ctx, "GET", ap+"/messages?page=1", nil)
 	if err != nil {
 		return "", err
 	}

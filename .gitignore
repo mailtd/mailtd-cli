@@ -1,3 +1,4 @@
-mailtd
-dist/
-.DS_Store
+/mailtd
+/mailtd-cli
+*.exe
+*.test

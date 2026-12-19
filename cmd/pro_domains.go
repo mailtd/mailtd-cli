@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/spf13/cobra"
 )
@@ -21,7 +22,7 @@ func init() {
 		Short: "List custom domains",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			data, err := c.Get("/api/user/domains")
+			data, err := c.Request(cmd.Context(), "GET", "/user/domains", nil)
 			if err != nil {
 				return err
 			}
@@ -64,7 +65,7 @@ func init() {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
 			body := map[string]string{"domain": args[0]}
-			data, err := c.Post("/api/user/domains", body)
+			data, err := c.Request(cmd.Context(), "POST", "/user/domains", body)
 			if err != nil {
 				return err
 			}
@@ -107,7 +108,7 @@ func init() {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			data, err := c.Post("/api/user/domains/"+args[0]+"/verify", nil)
+			data, err := c.Request(cmd.Context(), "POST", "/user/domains/"+url.PathEscape(args[0])+"/verify", nil)
 			if err != nil {
 				return err
 			}
@@ -137,7 +138,7 @@ func init() {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			if err := c.Delete("/api/user/domains/" + args[0]); err != nil {
+			if _, err := c.Request(cmd.Context(), "DELETE", "/user/domains/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
 			fmt.Println("Domain deleted.")

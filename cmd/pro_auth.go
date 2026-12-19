@@ -20,17 +20,20 @@ func init() {
 	authCmd.AddCommand(&cobra.Command{
 		Use:   "login <api-token>",
 		Short: "Authenticate with an API token (Free or Pro)",
-		Long: `Save your Mail.td API token (Free or Pro) for CLI usage.
-Create a token at https://mail.td/pro/tokens, then run:
-  mailtd auth login td_xxxxxxxx...`,
+		Long: `Save a personal API token from ` + tokenPage + ` for future sessions.
+The CLI verifies the token and stores it in your local config in plain text.
+Run 'mailtd auth logout' to remove the saved token. For one session, set
+MAILTD_TOKEN in the environment and skip login.`,
+		Example: `  mailtd auth login "$MAILTD_TOKEN"
+  mailtd doctor`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			token := strings.TrimSpace(args[0])
 			if !strings.HasPrefix(token, "td_") {
 				return fmt.Errorf("invalid token format: must start with td_")
 			}
-			c := newProClientWith(token)
-			data, err := c.Get("/api/user/me")
+			c := mailboxClient(token)
+			data, err := c.Request(cmd.Context(), "GET", "/user/me", nil)
 			if err != nil {
 				return fmt.Errorf("token verification failed: %w", err)
 			}
@@ -79,7 +82,7 @@ Create a token at https://mail.td/pro/tokens, then run:
 		Short: "Show Pro account info",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			data, err := c.Get("/api/user/me")
+			data, err := c.Request(cmd.Context(), "GET", "/user/me", nil)
 			if err != nil {
 				return err
 			}

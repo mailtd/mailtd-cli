@@ -15,10 +15,10 @@ type Mailbox struct {
 }
 
 type Config struct {
-	API            string              `json:"api"`
-	ActiveMailbox  string              `json:"active_mailbox,omitempty"`
-	Mailboxes      map[string]*Mailbox `json:"mailboxes,omitempty"`
-	ProToken       string              `json:"pro_token,omitempty"`
+	API           string              `json:"api"`
+	ActiveMailbox string              `json:"active_mailbox,omitempty"`
+	Mailboxes     map[string]*Mailbox `json:"mailboxes,omitempty"`
+	ProToken      string              `json:"pro_token,omitempty"`
 }
 
 func configPath() string {
@@ -47,12 +47,28 @@ func Load() *Config {
 
 func (c *Config) Save() error {
 	p := configPath()
-	os.MkdirAll(filepath.Dir(p), 0700)
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		return err
+	}
 	data, err := json.MarshalIndent(c, "", "  ")
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, data, 0600)
+	// Preserve the last complete config if a save fails partway through.
+	f, err := os.CreateTemp(filepath.Dir(p), ".config-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	_, writeErr := f.Write(data)
+	closeErr := f.Close()
+	if writeErr != nil {
+		return writeErr
+	}
+	if closeErr != nil {
+		return closeErr
+	}
+	return os.Rename(f.Name(), p)
 }
 
 func (c *Config) ActiveToken() string {

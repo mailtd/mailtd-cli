@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -18,7 +19,7 @@ func init() {
 			if len(args) > 0 {
 				msgID = args[0]
 			} else {
-				id, err := pickEmail()
+				id, err := pickEmail(cmd.Context())
 				if err != nil {
 					return err
 				}
@@ -28,8 +29,8 @@ func init() {
 			if err != nil {
 				return err
 			}
-			c := newClient()
-			data, _, err := c.GetRaw(ap + "/messages/" + msgID + "/source")
+			c := activeMailboxClient()
+			data, err := c.Request(cmd.Context(), "GET", ap+"/messages/"+url.PathEscape(msgID)+"/source", nil)
 			if err != nil {
 				return err
 			}

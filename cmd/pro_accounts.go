@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/spf13/cobra"
 )
@@ -21,7 +22,7 @@ func init() {
 		Short: "List mailboxes under Pro account",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			data, err := c.Get("/api/user/accounts")
+			data, err := c.Request(cmd.Context(), "GET", "/user/accounts", nil)
 			if err != nil {
 				return err
 			}
@@ -59,7 +60,7 @@ func init() {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			if err := c.Delete("/api/user/accounts/" + args[0]); err != nil {
+			if _, err := c.Request(cmd.Context(), "DELETE", "/user/accounts/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
 			fmt.Println("Mailbox deleted.")
@@ -84,7 +85,7 @@ func init() {
 			}
 			c := newProClient()
 			body := map[string]string{"password": password}
-			_, err = c.Put("/api/user/accounts/"+args[0]+"/reset-password", body)
+			_, err = c.Request(cmd.Context(), "PUT", "/user/accounts/"+url.PathEscape(args[0])+"/reset-password", body)
 			if err != nil {
 				return err
 			}
@@ -103,8 +104,8 @@ func init() {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			path := fmt.Sprintf("/api/user/accounts/%s/messages?page=%d", args[0], page)
-			data, err := c.Get(path)
+			path := fmt.Sprintf("/user/accounts/%s/messages?page=%d", url.PathEscape(args[0]), page)
+			data, err := c.Request(cmd.Context(), "GET", path, nil)
 			if err != nil {
 				return err
 			}

@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 
 	"github.com/mailtd/mailtd-cli/internal/color"
@@ -11,15 +12,29 @@ import (
 
 func init() {
 	rootCmd.AddCommand(&cobra.Command{
-		Use:   "read [message-id]",
-		Short: "Read a message",
-		Args:  cobra.MaximumNArgs(1),
+		Use:   "read [account_id] [message_id]",
+		Short: "Read a message, using the active mailbox when only a message ID is given",
+		Long: `Run without arguments to pick a message in a terminal.
+Use 'mailtd inbox --json' to find message IDs under messages[].id.
+When supplying two IDs, put the account ID first.`,
+		Example: `  mailtd read
+  mailtd read "$MESSAGE_ID"
+  mailtd read "$ACCOUNT_ID" "$MESSAGE_ID"`,
+		Args: cobra.MaximumNArgs(2),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if len(args) == 2 {
+				api, err := personalAccountClient(args[0])
+				if err != nil {
+					return err
+				}
+				data, err := api.GetAccountMessage(cmd.Context(), args[0], args[1])
+				return writeResult(cmd, data, err)
+			}
 			var msgID string
 			if len(args) > 0 {
 				msgID = args[0]
 			} else {
-				id, err := pickEmail()
+				id, err := pickEmail(cmd.Context())
 				if err != nil {
 					return err
 				}
@@ -29,8 +44,8 @@ func init() {
 			if err != nil {
 				return err
 			}
-			c := newClient()
-			data, err := c.Get(ap + "/messages/" + msgID)
+			c := activeMailboxClient()
+			data, err := c.Request(cmd.Context(), "GET", ap+"/messages/"+url.PathEscape(msgID), nil)
 			if err != nil {
 				return err
 			}

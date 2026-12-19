@@ -3,6 +3,7 @@ package cmd
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 
 	"github.com/spf13/cobra"
 )
@@ -21,7 +22,7 @@ func init() {
 		Short: "List API tokens",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			data, err := c.Get("/api/user/tokens")
+			data, err := c.Request(cmd.Context(), "GET", "/user/tokens", nil)
 			if err != nil {
 				return err
 			}
@@ -64,7 +65,7 @@ func init() {
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
 			body := map[string]string{"name": args[0]}
-			data, err := c.Post("/api/user/tokens", body)
+			data, err := c.Request(cmd.Context(), "POST", "/user/tokens", body)
 			if err != nil {
 				return err
 			}
@@ -94,7 +95,7 @@ func init() {
 		Args:  cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c := newProClient()
-			if err := c.Delete("/api/user/tokens/" + args[0]); err != nil {
+			if _, err := c.Request(cmd.Context(), "DELETE", "/user/tokens/"+url.PathEscape(args[0]), nil); err != nil {
 				return err
 			}
 			fmt.Println("Token revoked.")

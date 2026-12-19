@@ -13,16 +13,38 @@ import (
 func init() {
 	var page int
 	cmd := &cobra.Command{
-		Use:   "inbox",
-		Short: "List messages in the mailbox",
+		Use:   "inbox [account_id]",
+		Short: "List messages in a personal mailbox or the active mailbox",
+		Long: `Open the active mailbox created by 'mailtd quick' or 'mailtd create'.
+In a terminal, select a message with the arrow keys and press Enter to read it.
+For a different personal mailbox, use its ID from 'mailtd accounts list'.`,
+		Example: `  mailtd inbox
+  mailtd inbox --page 2 --json
+  mailtd inbox "$ACCOUNT_ID"`,
+		Args: cobra.MaximumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if page <= 0 {
+				return usageError("--page must be positive")
+			}
+			if len(args) == 1 {
+				api, err := personalAccountClient(args[0])
+				if err != nil {
+					return err
+				}
+				requestPage := 0 // Leave the API default unset unless requested.
+				if cmd.Flags().Changed("page") {
+					requestPage = page
+				}
+				data, err := api.ListAccountMessages(cmd.Context(), args[0], requestPage)
+				return writeResult(cmd, data, err)
+			}
 			ap, err := accountPath()
 			if err != nil {
 				return err
 			}
-			c := newClient()
+			c := activeMailboxClient()
 			path := fmt.Sprintf("%s/messages?page=%d", ap, page)
-			data, err := c.Get(path)
+			data, err := c.Request(cmd.Context(), "GET", path, nil)
 			if err != nil {
 				return err
 			}
@@ -113,7 +135,7 @@ func init() {
 						return nil
 					case 13: // Enter — read selected
 						msgID := resp.Messages[selected].ID
-						showEmailDetailSync(msgID)
+						showEmailDetailSync(cmd.Context(), msgID)
 						renderInbox()
 					case 'k':
 						if selected > 0 {

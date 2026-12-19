@@ -3,7 +3,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-ARG VERSION=1.4.0
+ARG VERSION=2.0.0
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X github.com/mailtd/mailtd-cli/cmd.Version=${VERSION}" -o /out/mailtd .
 
 FROM alpine:3.21

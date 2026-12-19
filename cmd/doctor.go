@@ -51,7 +51,7 @@ func init() {
 				ap, apErr := accountPath()
 				if apErr != nil {
 					fmt.Printf("  Status:     %s\n", color.Yellow(apErr.Error()))
-				} else if data, err := newClient().Get(ap); err != nil {
+				} else if data, err := activeMailboxClient().Request(cmd.Context(), "GET", ap, nil); err != nil {
 					fmt.Printf("  Status:     %s\n", color.Red(fmt.Sprintf("INVALID (%s)", err)))
 				} else {
 					var me struct {
@@ -79,7 +79,7 @@ func init() {
 				}
 				fmt.Printf("  API Token:  %s\n", masked)
 				c := newProClient()
-				data, err := c.Get("/api/user/me")
+				data, err := c.Request(cmd.Context(), "GET", "/user/me", nil)
 				if err != nil {
 					fmt.Printf("  Account:    %s\n", color.Red(fmt.Sprintf("INVALID (%s)", err)))
 				} else {

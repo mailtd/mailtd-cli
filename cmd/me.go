@@ -17,8 +17,8 @@ func init() {
 			if err != nil {
 				return err
 			}
-			c := newClient()
-			data, err := c.Get(ap)
+			c := activeMailboxClient()
+			data, err := c.Request(cmd.Context(), "GET", ap, nil)
 			if err != nil {
 				return err
 			}
