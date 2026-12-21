@@ -152,7 +152,7 @@ mailtd ca inbound list
 
 - Administrators can issue scoped tokens in personal and team workspaces. Use `read`, `write` or `admin`. Omission defaults to `admin`. Never pass `--scope` with `personal_full`. Protect one-time credentials in CLI and MCP output.
 - Domain mode changes require the personal owner and can delete mail. Single-message deletion requires write permission. When a rule drops an injected message, the response contains `dropped: true` without a message ID.
-- Member changes require admin permission. Invitations require Plus. Use `ca members update ID --role member` or `ca members remove ID`. The owner cannot be reassigned.
+- Member changes require admin permission. Invitations require Pro. Use `ca members update ID --role member` or `ca members remove ID`. The owner cannot be reassigned.
 - Inbound metadata is readable with read permission. Creation, rotation and deletion require admin permission. CLI and MCP default to generic HMAC. Choose `none` explicitly for an open endpoint. Use `ca inbound get ID`, `ca inbound rotate ID` or `ca inbound delete ID`.
 - `ca teams browser` and `ca billing browser` print console links. Accept or decline invitations and manage checkout in an authenticated browser session.
 

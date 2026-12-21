@@ -8,11 +8,11 @@
     "url": "https://github.com/mailtd/mailtd-cli",
     "source": "github"
   },
-  "version": "2.1.0",
+  "version": "2.1.1",
   "packages": [
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/mailtd/mailtd-cli:2.1.0",
+      "identifier": "ghcr.io/mailtd/mailtd-cli:2.1.1",
       "transport": {
         "type": "stdio"
       },

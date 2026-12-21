@@ -178,7 +178,7 @@ func newMembersCommand() *cobra.Command {
 			return map[string]any{"removed": true, "id": args[0]}, nil
 		})
 	return managementGroup("members", "Manage team members", list,
-		withRole("invite <email>", "Invite a member (Plus admin)"),
+		withRole("invite <email>", "Invite a member (Pro admin)"),
 		withRole("update <id>", "Change a member's role (admin)"), remove)
 }
 
